@@ -983,6 +983,47 @@ def test_mv_dry_run_leaves_the_config_alone(tmp_path, monkeypatch):
     assert cfg.read_text() == before and proj.is_dir()
 
 
+# ── mc new opens straight into /init-project ─────────────────────────────
+def _new_env(tmp_path, monkeypatch, has_skill: bool):
+    import os
+
+    from mission_control import __main__ as cli
+    root = tmp_path / "projects"
+    cfg = tmp_path / "progress.toml"
+    cfg.write_text(f'[meta]\nproject_roots = ["{root}"]\n')
+    monkeypatch.setattr(config, "PATH", cfg)
+    monkeypatch.setattr(cli, "SKILLS_DST", tmp_path / "skills")
+    if has_skill:
+        (tmp_path / "skills" / "init-project").mkdir(parents=True)
+        (tmp_path / "skills" / "init-project" / "SKILL.md").write_text("x")
+    monkeypatch.chdir(tmp_path)      # cmd_new chdirs; this puts it back afterwards
+    calls = []
+    monkeypatch.setattr(os, "execvp", lambda f, argv: calls.append(argv))
+    return cli, root, calls
+
+
+def test_new_opens_claude_on_init_project(tmp_path, monkeypatch):
+    import os
+    cli, root, calls = _new_env(tmp_path, monkeypatch, has_skill=True)
+    cli.cmd_new("demo", launch=True)
+    assert calls == [["claude", "/init-project"]], "exactly one exec, with the skill"
+    assert Path(os.getcwd()) == (root / "demo").resolve()
+    assert (root / "demo" / ".git").is_dir()
+
+
+def test_new_without_the_skill_opens_plain_claude(tmp_path, monkeypatch, capsys):
+    cli, _, calls = _new_env(tmp_path, monkeypatch, has_skill=False)
+    cli.cmd_new("demo", launch=True)
+    assert calls == [["claude"]]
+    assert "mc install-skill" in capsys.readouterr().out
+
+
+def test_new_takes_a_name_not_a_path(tmp_path, monkeypatch):
+    cli, _, calls = _new_env(tmp_path, monkeypatch, has_skill=True)
+    assert cli.cmd_new("../escape", launch=True) == 2
+    assert not (tmp_path / "escape").exists() and calls == []
+
+
 # ── mc fix after a plain mv ──────────────────────────────────────────────
 def test_fix_repairs_the_path_and_the_sessions_after_a_plain_mv(tmp_path, monkeypatch, capsys):
     """After `mv`, the stale path in the config still matches the old slug, so

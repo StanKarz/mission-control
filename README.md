@@ -35,7 +35,8 @@ mc doctor          # lists every directory on your machine with Claude sessions
 
 Then, for each project you care about, open Claude Code in it and run
 `/init-project`. It tracks the directory if it isn't yet and writes its checks.
-Run `mc` to see the roster.
+For a project that doesn't exist yet, `mc new <name>` makes the directory and
+opens Claude Code straight into `/init-project`. Run `mc` to see the roster.
 
 Requires Python 3.12+. tmux is optional; the launcher and the live
 "needs you" state use it.
@@ -257,7 +258,7 @@ changes how you work, and not for the better.
 ## Development
 
 ```sh
-uv run pytest        # 121 tests, ~10s
+uv run pytest        # 136 tests, ~11s
 ```
 
 Tests are weighted towards where a bug is silent and expensive: slug encoding,

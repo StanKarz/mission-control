@@ -118,8 +118,8 @@ shows which files it edited, a check explains why it isn't passing.
 ### Starting a project
 
 ```sh
-mc new my-thing          # creates the dir, git init, adds it to progress.toml
-                         # then drops you into claude
+mc new my-thing          # creates the dir, git init, adds it to progress.toml,
+                         # then opens claude on /init-project
 ```
 
 Already have the directory? `mc new` refuses to touch it. Use **`mc add`**
@@ -128,6 +128,9 @@ instead, which takes the current directory by default:
 ```sh
 cd ~/projects/existing-thing && mc add
 ```
+
+Claude Code asks whether you trust the new folder first; the interview starts
+once you say yes. Without the skill installed, `mc new` opens plain `claude`.
 
 Those make the project *known* (a `[projects."name"]` block). **`/init-project`**,
 run inside Claude, defines what *done* means: it works out the checks for the

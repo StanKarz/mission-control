@@ -6,7 +6,7 @@ usage: mc [command] [arguments] [--go]
   mc work [width]             two panes: your shell here, the roster beside it
 
 track
-  mc new <name>               make the directory, track it, start claude in it
+  mc new <name>               make the directory, track it, open /init-project in it
   mc add [path]               track a directory that already exists (cwd by default)
   mc brief [path]             phase and next check for the project at path
   mc check [project]          run the cmd/gh_pr checks; the TUI skips them
@@ -658,7 +658,12 @@ def cmd_unretire(name: str, go: bool) -> int:
 
 
 def cmd_new(name: str, launch: bool) -> int:
-    """Scaffold a project: mkdir, git init, an entry in progress.toml."""
+    """Scaffold a project: mkdir, git init, an entry in progress.toml, then
+    open Claude Code there with /init-project as its first prompt."""
+    if "/" in name or name in (".", ".."):
+        print(f"{name!r}: a project name, not a path — `mc add <path>` tracks a "
+              f"directory elsewhere", file=sys.stderr)
+        return 2
     cfg = config.load()
     root = cfg.new_project_root / name
     if root.exists():
@@ -666,15 +671,25 @@ def cmd_new(name: str, launch: bool) -> int:
               file=sys.stderr)
         return 2
     root.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q"], cwd=root)
+    try:
+        subprocess.run(["git", "init", "-q"], cwd=root, check=False)
+    except OSError:
+        print("git not found; skipped git init", file=sys.stderr)
     _add_block(config.PATH, name, root)
     print(f"created {root}")
     print(f'added [projects."{name}"] to {config.PATH}')
-    print("run /init-project once you're in to define what done looks like")
-    if launch:
-        os.chdir(root)
-        os.execvp("claude", ["claude"])
-    return 0
+    has_skill = (SKILLS_DST / "init-project" / "SKILL.md").exists()
+    if not launch:
+        print("run /init-project once you're in to define what done looks like")
+        return 0
+    # A slash command as the opening prompt runs the skill straight away, so the
+    # interview starts without a second step. Without the skill installed that
+    # would be an unknown command, so plain `claude` and a pointer instead.
+    if not has_skill:
+        print("mc install-skill, then /init-project inside, to define what done looks like")
+    os.chdir(root)
+    os.execvp("claude", ["claude", "/init-project"] if has_skill else ["claude"])
+    return 0  # not reached: execvp replaces this process
 
 
 def main() -> int:
