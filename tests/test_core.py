@@ -1108,3 +1108,103 @@ def test_closing_a_phase_falls_back_to_tomlkit_if_the_text_cut_misreads(monkeypa
     cfg.close_phase("demo", "next", [True, False], carry=True)
     assert [c["name"] for c in cfg.doc["projects"]["demo"]["checks"]] == ["b"]
     assert cfg.doc["projects"]["demo"]["history"][0]["met"] == ["a"]
+
+
+# ── mc ignore: "not a project" without editing the config ────────────────
+def _ignore_env(tmp_path, monkeypatch, toml='[meta]\nignore = [\n  "/elsewhere",   # kept\n]\n'):
+    from mission_control import sessions
+    store = tmp_path / "store"
+    store.mkdir()
+    monkeypatch.setattr(sessions, "STORE", store)
+    monkeypatch.setattr(sessions, "CACHE", tmp_path / "cache.json")
+    cfg = tmp_path / "progress.toml"
+    cfg.write_text(toml)
+    monkeypatch.setattr(config, "PATH", cfg)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    (store / slug(scratch)).mkdir()
+    (store / slug(scratch) / "s.jsonl").write_text(json.dumps({"cwd": str(scratch)}) + "\n")
+    return sessions, cfg, scratch
+
+
+def _bucket(sessions, cfg, kind):
+    return [d.name for d, _ in sessions.Store().classify([], config.load(cfg).ignore)[kind]]
+
+
+def test_ignore_moves_a_directory_from_untracked_to_ignored(tmp_path, monkeypatch, capsys):
+    sessions, cfg, scratch = _ignore_env(tmp_path, monkeypatch)
+    assert _bucket(sessions, cfg, "untracked") == [slug(scratch)]
+
+    assert _run(["ignore", str(scratch)], monkeypatch) == 0
+    assert "ignoring" in capsys.readouterr().out
+    assert _bucket(sessions, cfg, "untracked") == []
+    assert _bucket(sessions, cfg, "ignored") == [slug(scratch)]
+    assert '"/elsewhere",   # kept' in cfg.read_text()
+
+    before = cfg.read_text()
+    assert _run(["ignore", str(scratch) + "/"], monkeypatch) == 0
+    assert "already ignored" in capsys.readouterr().out
+    assert cfg.read_text() == before, "the same directory twice is one entry"
+
+
+def test_ignore_defaults_to_the_current_directory(tmp_path, monkeypatch):
+    sessions, cfg, scratch = _ignore_env(tmp_path, monkeypatch)
+    monkeypatch.chdir(scratch)
+    assert _run(["ignore"], monkeypatch) == 0
+    assert _bucket(sessions, cfg, "ignored") == [slug(scratch)]
+
+
+def test_ignore_accepts_a_deleted_directory_whose_sessions_remain(tmp_path, monkeypatch):
+    sessions, cfg, scratch = _ignore_env(tmp_path, monkeypatch)
+    scratch.rmdir()
+    assert _bucket(sessions, cfg, "stranded") == [slug(scratch)]
+    assert _run(["ignore", str(scratch)], monkeypatch) == 0
+    assert _bucket(sessions, cfg, "stranded") == []
+
+
+def test_ignore_refuses_a_tracked_project_and_a_typo(tmp_path, monkeypatch, capsys):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    _, cfg, _ = _ignore_env(tmp_path, monkeypatch,
+                            f'[meta]\nignore = []\n\n[projects."proj"]\npath = "{proj}"\n')
+    before = cfg.read_text()
+    assert _run(["ignore", str(proj)], monkeypatch) == 2
+    assert 'tracked as "proj"' in capsys.readouterr().err
+    assert _run(["ignore", str(tmp_path / "scrach")], monkeypatch) == 2
+    assert "no such directory" in capsys.readouterr().err
+    assert cfg.read_text() == before
+
+
+def test_ignore_creates_the_list_above_a_trailing_divider(tmp_path, monkeypatch):
+    sessions, cfg, scratch = _ignore_env(
+        tmp_path, monkeypatch, '[meta]\nproject_roots = []\n# ── active ──\n\n[projects."a"]\npath = "/a"\n')
+    assert _run(["ignore", str(scratch)], monkeypatch) == 0
+    text = cfg.read_text()
+    assert text.index("ignore = [") < text.index("# ── active"), text
+    assert _bucket(sessions, cfg, "ignored") == [slug(scratch)]
+
+
+def test_ignore_works_without_a_meta_table(tmp_path, monkeypatch):
+    sessions, cfg, scratch = _ignore_env(tmp_path, monkeypatch, '[projects."a"]\npath = "/a"\n')
+    assert _run(["ignore", str(scratch)], monkeypatch) == 0
+    assert _bucket(sessions, cfg, "ignored") == [slug(scratch)]
+
+
+def test_doctor_names_both_ways_out_of_untracked(tmp_path, monkeypatch, capsys):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    for toml in ("[meta]\n",                                    # first run
+                 f'[projects."proj"]\npath = "{proj}"\n'):      # the usual report
+        (root := tmp_path / str(len(toml))).mkdir()
+        _ignore_env(root, monkeypatch, toml)
+        _run(["doctor"], monkeypatch)
+        out = capsys.readouterr().out
+        assert "mc add <path>" in out and "mc ignore <path>" in out, out
+
+
+def test_tildify_needs_a_whole_path_component():
+    from mission_control import __main__ as cli
+    home = Path.home()
+    assert cli._tildify(home / "x") == "~/x"
+    assert cli._tildify(home) == "~"
+    assert cli._tildify(Path(str(home) + "ley/x")) == str(home) + "ley/x"

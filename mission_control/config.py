@@ -117,6 +117,23 @@ class Config:
         if block is not None:
             _set_key(block, "path", path)
 
+    def add_ignore(self, path: str) -> None:
+        """Append `path` to `[meta] ignore`, creating either if it is missing.
+
+        No matching happens here; the caller decides what counts as already
+        ignored, by slug, the way `Store.classify` reads the list.
+        """
+        meta = self.doc.get("meta")
+        if meta is None:
+            self.doc.append("meta", tomlkit.table())
+            meta = self.doc["meta"]
+        if meta.get("ignore") is None:
+            arr = tomlkit.array()
+            arr.multiline(True)
+            _set_key(meta, "ignore", arr)
+        meta["ignore"].append(path)
+        self.ignore.append(path)
+
     def set_check_done(self, name: str, index: int, done: bool) -> bool:
         """Tick or untick one `manual` check. Returns whether it wrote anything.
 

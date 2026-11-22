@@ -8,6 +8,7 @@ usage: mc [command] [arguments] [--go]
 track
   mc new <name>               make the directory, track it, open /init-project in it
   mc add [path]               track a directory that already exists (cwd by default)
+  mc ignore [path...]         not a project: stop listing it as untracked (cwd by default)
   mc brief [path]             phase and next check for the project at path
   mc check [project]          run the cmd/gh_pr checks; the TUI skips them
   mc phase <project> <name>   close the current phase and start the next
@@ -32,7 +33,7 @@ maintain
 flags
   --go                        fix, mv, retire, unretire: actually do it; they
                               are dry runs without it. Commands that only edit
-                              progress.toml (add, new, phase) just do it.
+                              progress.toml (add, ignore, new, phase) just do it.
   --new-window                resume into a new tmux window, not the left pane
   --print                     print the resume command instead of running it
   --no-launch                 mc new: don't start claude afterwards
@@ -189,7 +190,7 @@ def cmd_doctor() -> int:
             for d, cwd in sorted(rows, key=lambda r: str(r[1]))[:20]:
                 n = len(list(d.glob("*.jsonl")))
                 print(f"    {n:>2} session(s)  {cwd}")
-            print("\nAdd the ones you want to track as [projects.\"name\"] blocks.")
+            print("\nmc add <path> to track one, or mc ignore <path> if it isn't a project.")
         return 0
 
     problems = 0
@@ -218,6 +219,8 @@ def cmd_doctor() -> int:
             n = len(list(d.glob("*.jsonl")))
             mark = "!" if kind == "stranded" else " "
             print(f"  {mark} {d.name[:52]:<52} {n:>2}  {cwd or '—'}")
+        if kind == "untracked":
+            print("    mc add <path> to track one, or mc ignore <path> if it isn't a project")
         if kind == "stranded":
             problems += len(rows)
     store.flush()
@@ -382,7 +385,7 @@ def _tildify(p: Path) -> str:
     """Write ~ back into a path so generated config stays portable."""
     home = str(Path.home())
     sp = str(p)
-    return "~" + sp[len(home):] if sp.startswith(home) else sp
+    return "~" + sp[len(home):] if sp == home or sp.startswith(home + "/") else sp
 
 
 def latest_session_id(store, p) -> str | None:
@@ -640,6 +643,53 @@ def cmd_add(where: str | None) -> int:
     return 0
 
 
+def cmd_ignore(wheres: list[str]) -> int:
+    """Mark directories as not projects, so `doctor` stops listing them.
+
+    An entry matches session directories by slug, the way `classify` reads the
+    list, so a deleted directory whose sessions are still on disk can be
+    ignored too. A path with no directory and no sessions is almost certainly
+    a typo, and is refused rather than written.
+    """
+    from . import sessions
+    cfg = config.load()
+
+    def key(p) -> str:
+        return sessions.slug(os.path.expanduser(str(p))).lower()
+
+    tracked = {key(p.path): p.name for p in cfg.projects}
+    ignored = {key(i) for i in cfg.ignore}
+    dirs = ({d.name.lower(): d for d in sessions.STORE.iterdir() if d.is_dir()}
+            if sessions.STORE.exists() else {})
+    rc, added = 0, 0
+    for where in wheres or [os.getcwd()]:
+        path = Path(os.path.abspath(os.path.expanduser(where)))
+        k, shown = key(path), _tildify(path)
+        if k in tracked:
+            print(f'{shown}: tracked as "{tracked[k]}"; set its status = "ignored" '
+                  f"to keep it off the roster", file=sys.stderr)
+            rc = 2
+            continue
+        if k in ignored:
+            print(f"already ignored: {shown}")
+            continue
+        d = dirs.get(k)
+        if d is None and not path.is_dir():
+            print(f"{shown}: no such directory, and no sessions recorded there",
+                  file=sys.stderr)
+            rc = 2
+            continue
+        n = len(list(d.glob("*.jsonl"))) if d else 0
+        cfg.add_ignore(shown)
+        ignored.add(k)
+        added += 1
+        print(f"ignoring {shown} ({n} session{'' if n == 1 else 's'})")
+    if added:
+        config.save(cfg)
+        print(f"\nin [meta] ignore, {_tildify(config.PATH)}; delete the line to undo")
+    return rc
+
+
 def cmd_unretire(name: str, go: bool) -> int:
     """Put a retired project's sessions back in front of --resume."""
     from . import reconcile
@@ -743,6 +793,8 @@ def main() -> int:
         return cmd_install_skill(force)
     if cmd == "add":
         return cmd_add(argv[1] if len(argv) > 1 else None)
+    if cmd == "ignore":
+        return cmd_ignore(argv[1:])
     if cmd == "unretire":
         if len(argv) < 2:
             print("usage: mc unretire <project> [--go]", file=sys.stderr)

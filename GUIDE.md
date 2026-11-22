@@ -46,8 +46,8 @@ config.** It's derived every time.
   **dry run unless you pass `--go`**. It archives to `~/.claude/archive/` first
   and verifies transcript line counts after. `mv --go` and `fix --go` also
   update the project's `path`. Commands that only edit `progress.toml` (`add`,
-  `new`, `phase`) just do it, and `init` refuses to replace an existing config
-  without `--force`.
+  `ignore`, `new`, `phase`) just do it, and `init` refuses to replace an
+  existing config without `--force`.
 - `mc` with no arguments opens the TUI. Everything else prints and exits, so it
   composes with pipes and shell startup files.
 
@@ -137,6 +137,21 @@ run inside Claude, defines what *done* means: it works out the checks for the
 phase you're on and writes them into the config. If the directory isn't tracked
 yet it runs `mc add` itself, so for a directory that already exists,
 `/init-project` on its own is enough.
+
+`doctor` lists every directory with sessions that isn't tracked under
+UNTRACKED. For the ones that aren't projects (your home directory, a scratch
+folder, a one-off), **`mc ignore`** adds them to `ignore` in `[meta]`. Like
+`mc add` it takes the current directory by default, and it accepts several
+paths at once:
+
+```sh
+mc ignore ~/Desktop/scratch ~/Desktop/oneoff-design
+```
+
+It refuses a path that is already a tracked project, and one with no directory
+and no sessions, which is usually a typo. An entry hides that exact directory
+only, so ignoring `~/Desktop` leaves the projects under it alone. To undo one,
+delete its line from the list.
 
 It reads `CLAUDE.md`, the README and recent commits first if they exist, so it
 can ask about your project rather than in general and point checks at real
@@ -306,7 +321,7 @@ An untracked one-off needs neither step: delete the directory and stop. Claude
 Code deletes the transcripts after `cleanupPeriodDays` (30 by default), so the
 slug goes by itself. Until then `doctor` lists it under STRANDED and exits 1.
 That is noise rather than a problem, and `mc fix` declines to guess where it went.
-To quiet it without deleting anything, add the old path to `ignore` in `[meta]`.
+`mc ignore <old path>` quiets it without deleting anything.
 
 To clear one sooner, `claude purge ~/Desktop/projects/<name>` deletes its
 transcripts, tasks, file history and its entry in `~/.claude.json`. It asks

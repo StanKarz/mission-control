@@ -192,6 +192,7 @@ mc doctor                    # sort every slug: linked, nested, untracked, stran
 mc fix                       # after a plain mv: find the project, relink (dry run)
 mc fix --go                  # actually do it
 mc mv blog ~/archived --go   # move a project, carrying its sessions and its path
+mc ignore ~/Desktop/scratch  # has sessions, isn't a project: stop listing it
 ```
 
 Everything that mutates is a **dry run unless you pass `--go`**, archives to
@@ -258,7 +259,7 @@ changes how you work, and not for the better.
 ## Development
 
 ```sh
-uv run pytest        # 136 tests, ~11s
+uv run pytest        # 144 tests, ~11s
 ```
 
 Tests are weighted towards where a bug is silent and expensive: slug encoding,
