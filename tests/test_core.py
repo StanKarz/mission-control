@@ -774,3 +774,44 @@ def test_runs_claude_matches_the_launch_directory_only(tmp_path):
     assert not launcher.runs_claude(proj, {root + "/src"})
     assert not launcher.runs_claude(proj, set())
 
+
+# ── mc add / mc init ──────────────────────────────────
+def test_add_lands_below_meta_in_a_starter_config(tmp_path):
+    """The starter header lists the valid statuses, "archived" among them, and
+    that comment used to be taken for the archived section."""
+    from mission_control import __main__ as cli
+    cfg = tmp_path / "progress.toml"
+    cfg.write_text(cli.STARTER)
+    cli._add_block(cfg, "demo", tmp_path / "demo")
+    text = cfg.read_text()
+    assert text.index("[meta]") < text.index('[projects."demo"]')
+    assert config.load(cfg).projects[0].name == "demo"
+
+
+def test_add_goes_before_a_hand_drawn_archived_divider(tmp_path):
+    from mission_control import __main__ as cli
+    cfg = tmp_path / "progress.toml"
+    cfg.write_text(
+        "# status: active | done | archived\n\n[meta]\n\n"
+        "# ── active ──────\n\n[projects.\"a\"]\npath = \"/a\"\n\n"
+        "# ── archived ────\n\n[projects.\"z\"]\npath = \"/z\"\nstatus = \"archived\"\n"
+    )
+    cli._add_block(cfg, "new", tmp_path / "new")
+    text = cfg.read_text()
+    assert text.index('[projects."a"]') < text.index('[projects."new"]') \
+        < text.index("# ── archived")
+
+
+def test_init_force_overwrites_and_its_absence_refuses(tmp_path, monkeypatch):
+    """The refusal told you to pass --force, which the parser threw away."""
+    import sys
+
+    from mission_control import __main__ as cli
+    cfg = tmp_path / "progress.toml"
+    cfg.write_text("mine")
+    monkeypatch.setattr(config, "PATH", cfg)
+    monkeypatch.setattr(sys, "argv", ["mc", "init"])
+    assert cli.main() == 2 and cfg.read_text() == "mine"
+    monkeypatch.setattr(sys, "argv", ["mc", "init", "--force"])
+    assert cli.main() == 0 and cfg.read_text() == cli.STARTER
+

@@ -33,12 +33,14 @@ flags
   --new-window                resume into a new tmux window, not the left pane
   --print                     print the resume command instead of running it
   --no-launch                 mc new: don't start claude afterwards
+  --force                     mc init: replace an existing config
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -438,7 +440,7 @@ def cmd_brief(target: str | None, as_hook: bool) -> int:
     return 0
 
 
-STARTER = '# mission-control — intent only. Activity is derived, never recorded here.\n# https://github.com/StanKarz/mission-control\n#\n# status: active | blocked | done | archived | ignored\n\n[meta]\n# Where projects live. `mc new` uses the first; `mc fix` searches all of them\n# when working out where a moved project went.\nproject_roots = [\n  "~/projects",\n]\n\n# Directories that have Claude Code sessions but are not projects.\n# Exact matches only.\nignore = [\n]\n\n# Asked at month end, by `c` in the TUI. Yours to write.\ncheckpoint_questions = [\n]\n\n# ── projects ────────────────────────────────────────────────────────────\n# Add one block per project, then run /init-project inside it to define\n# what "done" means as checks the app can actually evaluate.\n#\n# [projects."my-project"]\n# path   = "~/projects/my-project"\n# status = "active"\n# phase  = "prototype"\n#\n#   [[projects."my-project".checks]]\n#   name  = "tests pass"\n#   type  = "cmd"          # path | cmd | git_tag | gh_pr | manual\n#   value = "pytest -q"\n'
+STARTER = '# mission-control — intent only. Activity is derived, never recorded here.\n# https://github.com/StanKarz/mission-control\n#\n# status: active | blocked | paused | done | archived | ignored\n\n[meta]\n# Where projects live. `mc new` uses the first; `mc fix` searches all of them\n# when working out where a moved project went.\nproject_roots = [\n  "~/projects",\n]\n\n# Directories that have Claude Code sessions but are not projects.\n# Exact matches only.\nignore = [\n]\n\n# Asked at month end, by `m` in the TUI. Yours to write.\ncheckpoint_questions = [\n]\n\n# ── projects ────────────────────────────────────────────────────────────\n# Add one block per project, then run /init-project inside it to define\n# what "done" means as checks the app can actually evaluate.\n#\n# [projects."my-project"]\n# path   = "~/projects/my-project"\n# status = "active"\n# phase  = "prototype"\n#\n#   [[projects."my-project".checks]]\n#   name  = "tests pass"\n#   type  = "cmd"          # path | cmd | git_tag | gh_pr | manual\n#   value = "pytest -q"\n'
 
 
 def cmd_init(force: bool) -> int:
@@ -453,9 +455,14 @@ def cmd_init(force: bool) -> int:
     return 0
 
 
+# A hand-drawn section divider such as `# ── archived ───`. Matching any comment
+# that merely mentions "archived" found the header's list of valid statuses
+# first, so new projects landed above [meta].
+ARCHIVED_DIVIDER = re.compile(r"^#\s*[─—–-]+\s*archived\b.*$", re.MULTILINE)
+
+
 def _add_block(cfg_path: Path, name: str, root: Path, status: str = "active") -> None:
     """Insert a project block, before the archived section if there is one."""
-    import re as _re
     text = cfg_path.read_text() if cfg_path.exists() else ""
     block = (
         f'\n[projects."{name}"]\n'
@@ -463,7 +470,7 @@ def _add_block(cfg_path: Path, name: str, root: Path, status: str = "active") ->
         f'status = "{status}"\n'
         f'# checks = run /init-project to define what "done" means here\n'
     )
-    m = _re.search(r"^#.*archived.*$", text, _re.MULTILINE)
+    m = ARCHIVED_DIVIDER.search(text)
     text = text[: m.start()] + block + "\n" + text[m.start():] if m else text + block
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     cfg_path.write_text(text)
@@ -531,12 +538,14 @@ def cmd_new(name: str, launch: bool) -> int:
 def main() -> int:
     argv = sys.argv[1:]
     go = "--go" in argv
+    force = "--force" in argv
     as_hook = "--hook" in argv
     launch = "--no-launch" not in argv
     new_win = "--new-window" in argv
     print_only = "--print" in argv
     argv = [a for a in argv
-            if a not in ("--go", "--hook", "--no-launch", "--new-window", "--print")]
+            if a not in ("--go", "--force", "--hook", "--no-launch", "--new-window",
+                         "--print")]
     cmd = argv[0] if argv else ""
     if cmd in ("-h", "--help", "help"):
         print(__doc__.strip())
@@ -566,7 +575,7 @@ def main() -> int:
         back = int(argv[1]) if len(argv) > 1 and argv[1].lstrip("-").isdigit() else 0
         return cmd_report("month" if cmd == "month" else "week", abs(back))
     if cmd == "init":
-        return cmd_init(go)
+        return cmd_init(force)
     if cmd == "add":
         return cmd_add(argv[1] if len(argv) > 1 else None)
     if cmd == "unretire":
