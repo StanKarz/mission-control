@@ -178,9 +178,9 @@ longer see it, and there's no built-in repair.
 
 ```sh
 mc doctor                    # sort every slug: linked, nested, untracked, stranded, ignored
-mc fix                       # relink the stranded ones (dry run)
+mc fix                       # after a plain mv: find the project, relink (dry run)
 mc fix --go                  # actually do it
-mc mv blog ~/archived        # move a project, carrying its sessions
+mc mv blog ~/archived --go   # move a project, carrying its sessions and its path
 ```
 
 Everything that mutates is a **dry run unless you pass `--go`**, archives to

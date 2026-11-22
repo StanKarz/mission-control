@@ -841,3 +841,70 @@ def test_install_skill_links_once_and_never_clobbers(tmp_path, monkeypatch):
     assert cli.cmd_install_skill(force=True) == 0
     assert dst.is_symlink()
     assert (dst.parent / "SKILL.md.bak").read_text() == "someone's own edits"
+
+
+# ── mc mv takes the config with it ───────────────────────────────────────
+def test_mv_go_points_the_config_at_the_new_path(tmp_path, monkeypatch):
+    """It used to stop at "now update `path` in progress.toml", so a moved
+    project read "path missing" until edited by hand."""
+    import os
+    import time
+    _, store, _, proj = _seed_project(tmp_path, monkeypatch, sizes=(("", 5),))
+    old = time.time() - 3600         # not a live session
+    for f in store.rglob("*.jsonl"):
+        os.utime(f, (old, old))
+    cfg = tmp_path / "progress.toml"
+    cfg.write_text(f'[projects."demo"]\npath = "{proj}"\nstatus = "active"\n')
+    monkeypatch.setattr(config, "PATH", cfg)
+    dest = tmp_path / "archived"
+    dest.mkdir()
+
+    assert _run(["mv", "demo", str(dest), "--go"], monkeypatch) == 0
+    p = config.load(cfg).projects[0]
+    assert p.path == dest / "demo" and p.exists
+    assert [d.name for d in store.iterdir()] == [slug(dest / "demo")]
+
+
+def test_mv_dry_run_leaves_the_config_alone(tmp_path, monkeypatch):
+    _, _, _, proj = _seed_project(tmp_path, monkeypatch, sizes=(("", 5),))
+    cfg = tmp_path / "progress.toml"
+    cfg.write_text(f'[projects."demo"]\npath = "{proj}"\n')
+    monkeypatch.setattr(config, "PATH", cfg)
+    before = cfg.read_text()
+    assert _run(["mv", "demo", str(tmp_path)], monkeypatch) == 0
+    assert cfg.read_text() == before and proj.is_dir()
+
+
+# ── mc fix after a plain mv ──────────────────────────────────────────────
+def test_fix_repairs_the_path_and_the_sessions_after_a_plain_mv(tmp_path, monkeypatch, capsys):
+    """After `mv`, the stale path in the config still matches the old slug, so
+    nothing looked stranded and `fix` said so. It has to fix the path first."""
+    import os
+    import shutil
+    import time
+    _, store, _, proj = _seed_project(tmp_path, monkeypatch, sizes=(("", 5),))
+    old = time.time() - 3600
+    for f in store.rglob("*.jsonl"):
+        # real transcripts record the launch directory; `fix` matches on it
+        f.write_text("".join(json.dumps({"cwd": str(proj), "i": i}) + "\n" for i in range(5)))
+        os.utime(f, (old, old))
+    archived = tmp_path / "archived"
+    archived.mkdir()
+    cfg = tmp_path / "progress.toml"
+    cfg.write_text(f'[meta]\nproject_roots = ["{proj.parent}", "{archived}"]\n\n'
+                   f'[projects."demo"]\npath = "{proj}"\n')
+    monkeypatch.setattr(config, "PATH", cfg)
+    monkeypatch.setattr("mission_control.sessions.STORE", store)
+    shutil.move(str(proj), str(archived / "demo"))
+
+    before = cfg.read_text()
+    assert _run(["fix"], monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "update 1 path(s) and relink 1" in out, out
+    assert cfg.read_text() == before, "a dry run writes nothing"
+
+    assert _run(["fix", "--go"], monkeypatch) == 0
+    assert config.load(cfg).projects[0].path == archived / "demo"
+    assert [d.name for d in store.iterdir()] == [slug(archived / "demo")]
+    assert _run(["fix"], monkeypatch) == 0
+    assert "nothing stranded" in capsys.readouterr().out

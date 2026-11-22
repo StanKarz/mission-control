@@ -214,9 +214,10 @@ between answers.
 
 ### When things move
 
-Prefer `mc mv <project> <dest> --go`. It moves the directory *and* re-slugs
-every session beneath it. If you moved something with plain `mv`, run
-`mc doctor` then `mc fix --go`.
+Prefer `mc mv <project> <dest> --go`. It moves the directory, re-slugs every
+session beneath it, and updates `path`. If you moved something with plain `mv`,
+run `mc fix`: it finds the project by name under `project_roots`, then updates
+`path` and relinks its sessions with `--go`. `mc doctor` says when it can.
 
 **Quit any Claude session in a project before moving it** (gotcha 4).
 
@@ -274,6 +275,7 @@ An untracked one-off needs neither step: delete the directory and stop. Claude
 Code deletes the transcripts after `cleanupPeriodDays` (30 by default), so the
 slug goes by itself. Until then `doctor` lists it under STRANDED and exits 1.
 That is noise rather than a problem, and `mc fix` declines to guess where it went.
+To quiet it without deleting anything, add the old path to `ignore` in `[meta]`.
 
 To clear one sooner, `claude purge ~/Desktop/projects/<name>` deletes its
 transcripts, tasks, file history and its entry in `~/.claude.json`. It asks

@@ -88,6 +88,12 @@ class Config:
         if block is not None and status in VALID_STATUS:
             block["status"] = status
 
+    def set_path(self, name: str, path: str) -> None:
+        """Point a project at its new location, as `mc mv --go` leaves it."""
+        block = (self.doc.get("projects") or {}).get(name)
+        if block is not None:
+            block["path"] = path
+
     def set_check_done(self, name: str, index: int, done: bool) -> bool:
         """Tick or untick one `manual` check. Returns whether it wrote anything.
 

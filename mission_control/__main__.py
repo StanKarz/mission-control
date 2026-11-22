@@ -148,12 +148,15 @@ def cmd_doctor() -> int:
         return 0
 
     problems = 0
+    moved = moved_projects(cfg)
     print("PROJECTS")
     for p in sorted(cfg.projects, key=lambda p: p.name.lower()):
         if not p.visible:
             continue
         if not p.exists:
             print(f"  ! {p.name:<26} path missing: {p.path}")
+            if p.name in moved:
+                print(f"    {'':<26} found at {_tildify(moved[p.name])}: mc fix --go")
             problems += 1
             continue
         n = len(store.files_for(str(p.path), p.aliases))
@@ -212,28 +215,64 @@ def cmd_mv(name: str, dest: str, go: bool) -> int:
     for o in ops:
         print("  " + str(o).replace("\n", "\n  "))
     if not go:
-        print("\ndry run — pass --go to apply, then update `path` in progress.toml")
+        print(f"\ndry run — pass --go to apply; `path` in {config.PATH.name} is updated too")
         return 0
     ok, log = reconcile.apply(ops)
     print()
     for line in log:
         print("  " + line)
-    print("\nnow update `path` for this project in progress.toml")
+    if not target.is_dir():
+        return 1
+    # The directory has moved whatever happened to the slugs, so the config
+    # follows it; leaving `path` stale made the project read "path missing".
+    cfg.set_path(name, _tildify(target))
+    config.save(cfg)
+    print(f'\nset path = "{_tildify(target)}" for {name}')
     return 0 if ok else 1
 
 
+def moved_projects(cfg) -> dict[str, Path]:
+    """Tracked projects whose directory is gone, mapped to where it went.
+
+    Found the way stranded slugs are: the same basename under a project root.
+    A guess that is already some other project's path is no guess at all.
+    """
+    from . import reconcile
+    tracked = {str(p.path).rstrip("/").lower() for p in cfg.projects}
+    moved = {}
+    for p in cfg.projects:
+        if p.exists:
+            continue
+        guess = reconcile.suggest(str(p.path), cfg.roots)
+        if guess and str(guess).rstrip("/").lower() not in tracked:
+            moved[p.name] = guess
+    return moved
+
+
 def cmd_fix(go: bool) -> int:
-    """Relink stranded slugs to wherever their project actually lives now."""
+    """Repair what a plain `mv` broke: the project's `path`, then its sessions.
+
+    After `mv`, the config still names the old path, so the old slug still
+    matches a tracked project and does not look stranded at all. Updating the
+    path first is what exposes it, so both happen in one pass. In a dry run
+    the new paths are used in memory only, so the plan shows the relinks too.
+    """
     from . import reconcile
     cfg, store = config.load(), Store()
-    stranded = store.classify(cfg.paths, cfg.ignore)["stranded"]
-    if not stranded:
+    moved = moved_projects(cfg)
+    paths = [str(moved.get(p.name, p.path)) for p in cfg.projects]
+    stranded = store.classify(paths, cfg.ignore)["stranded"]
+    if not moved and not stranded:
         print("nothing stranded")
         return 0
-    # Only ever relink *into* a path the config already knows about. Without
-    # this, a partial or wrong progress.toml lets a basename guess relocate real
-    # session history to somewhere never asked for.
-    known = {str(p.path).rstrip("/").lower() for p in cfg.projects}
+    for p in cfg.projects:
+        if p.name in moved:
+            print(f"  {p.name}: path\n    was {_tildify(p.path)}\n"
+                  f"    now {_tildify(moved[p.name])}")
+    # Only ever relink *into* a path the config knows about (or is about to).
+    # Without this, a partial or wrong progress.toml lets a basename guess
+    # relocate real session history to somewhere never asked for.
+    known = {pth.rstrip("/").lower() for pth in paths}
     planned, unknown, live = [], [], []
     for d, cwd in stranded:
         guess = reconcile.suggest(cwd, cfg.roots)
@@ -251,11 +290,18 @@ def cmd_fix(go: bool) -> int:
     for d, cwd, _ in live:
         print(f"  ~ {d.name[:56]}\n    written to in the last 5 min — a live session "
               f"still has\n    the old cwd cached. Quit it, then re-run.")
-    if not planned:
+    if not planned and not moved:
         return 1
     if not go:
-        print(f"\ndry run — pass --go to relink {len(planned)}")
+        what = [f"update {len(moved)} path(s)"] if moved else []
+        what += [f"relink {len(planned)}"] if planned else []
+        print(f"\ndry run — pass --go to {' and '.join(what)}")
         return 0
+    if moved:
+        for name, guess in moved.items():
+            cfg.set_path(name, _tildify(guess))
+        config.save(cfg)
+        print(f"\n  set path for {', '.join(moved)} in {config.PATH.name}")
     rc = 0
     for d, _, guess in planned:
         ok, log = reconcile.apply(reconcile.plan_repair(d, guess))
