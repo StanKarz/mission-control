@@ -7,7 +7,7 @@ from pathlib import Path
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Digits, Static
 
@@ -279,7 +279,6 @@ class Roster(Screen):
         return out
 
     def _chrome(self) -> None:
-        n = len(self.rows)
         act = sum(1 for p in self.rows if p.status == "active")
         w = self._content_width()
         self.query_one("#rule", Static).update(f"[{FAINT}]{'━' * w}[/]")
@@ -674,7 +673,7 @@ class Detail(Screen):
         return out
 
     def _paint(self) -> None:
-        p, w = self.p, self._w
+        p = self.p
         self.slow = checks.cached(p)
         lines: list[str] = []
 
@@ -741,7 +740,6 @@ class Detail(Screen):
         self.cursor = (self.cursor + delta) % len(self.items)
         self._paint()
         # keep the expanded row on screen when it grows past the fold
-        body = self.query_one("#body")
         if self.cursor == 0:
             self.query_one("#wrap").scroll_home(animate=False)
         elif self.cursor == len(self.items) - 1:

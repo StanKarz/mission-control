@@ -5,9 +5,10 @@ from something you look at into the thing you start the day from.
 
 Three tmux behaviours found by testing rather than assumption:
 
-1.  Relative targets like ``{left-of}`` resolve against the *invoking* process's
-    ``$TMUX_PANE``, so running this from inside the roster pane picks the pane
-    to its left, which is what we want.
+1.  Relative targets like ``{left-of}`` resolve against the session's *active*
+    pane, not the pane whose process is asking. After the roster opens a work
+    pane, focus is there, so ``{left-of}`` would answer for the wrong pane. The
+    neighbour is therefore computed from pane geometry (``_neighbour``).
 2.  ``display-message -p -t '{left-of}'`` in a single-pane window prints nothing
     and **exits 0**. Exit status is therefore useless as a guard; emptiness of
     the output is the real signal.
@@ -321,7 +322,7 @@ def new_window(path: Path, command: str, name: str | None = None) -> tuple[bool,
         args += ["-n", name]
     args.append(command)
     rc, out = _tmux(*args)
-    return (rc == 0), (f"opened new window" if rc == 0 else out or "new-window failed")
+    return (rc == 0), ("opened new window" if rc == 0 else out or "new-window failed")
 
 
 def copy(text: str) -> bool:

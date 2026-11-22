@@ -359,7 +359,7 @@ def cmd_fix(go: bool) -> int:
 def cmd_retire(name: str, go: bool) -> int:
     """Drop a finished project out of --resume. Moves, never deletes."""
     from . import reconcile
-    cfg, store = config.load(), Store()
+    cfg = config.load()
     p = _project(cfg, name)
     if not p:
         return 2

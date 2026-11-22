@@ -342,7 +342,6 @@ async def test_status_picker_cancels_cleanly(app):
 
 
 async def test_marking_done_removes_it_from_the_default_view(app):
-    from mission_control import config
     async with app.run_test(size=(76, 30)) as pilot:
         await pilot.pause()
         r = app.screen

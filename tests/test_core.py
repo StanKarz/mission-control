@@ -12,13 +12,13 @@ mock of a wrong assumption just enshrines the wrong assumption.
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
 
 from mission_control import checks, config, modals, report
-from mission_control.reconcile import Op, plan_move, plan_repair
+from mission_control.reconcile import plan_move, plan_repair
 from mission_control.sessions import slug
 
 
