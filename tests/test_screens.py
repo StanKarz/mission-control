@@ -38,6 +38,12 @@ path = "{root}/beta"
 status = "blocked"
 phase = "awaiting review"
 
+  [[projects."beta".history]]
+  phase = "first draft"
+  closed = "2026-10-01"
+  met = ["outline"]
+  unmet = []
+
 [projects."gamma"]
 path = "{root}/gamma"
 status = "archived"
@@ -98,6 +104,15 @@ async def test_a_reveals_everything(app):
         await pilot.press("a")
         await pilot.pause()
         assert [p.name for p in app.screen.rows] == ["alpha", "beta", "delta"]
+
+
+async def test_detail_names_the_phase_before_this_one(app):
+    async with app.run_test(size=(90, 30)) as pilot:
+        await pilot.pause()
+        app.screen.index = [p.name for p in app.screen.rows].index("beta")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert "after first draft, closed 1 Oct, 1/1 met" in app.screen._hero_text()
 
 
 async def test_detail_renders_for_every_project(app):

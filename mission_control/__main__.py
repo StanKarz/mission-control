@@ -10,6 +10,7 @@ track
   mc add [path]               track a directory that already exists (cwd by default)
   mc brief [path]             phase and next check for the project at path
   mc check [project]          run the cmd/gh_pr checks; the TUI skips them
+  mc phase <project> <name>   close the current phase and start the next
 
 look back
   mc recap [days]             sessions, day by day
@@ -26,15 +27,17 @@ maintain
   mc doctor                   session-store health; exit 1 if anything is stranded
   mc fix                      relink stranded slugs to where projects now live
   mc init                     write a starter config
-  mc install-skill            make /init-project available inside Claude Code
+  mc install-skill            make /init-project and /next-phase available in Claude Code
 
 flags
-  --go                        actually do it; anything that mutates is a dry
-                              run without it
+  --go                        fix, mv, retire, unretire: actually do it; they
+                              are dry runs without it. Commands that only edit
+                              progress.toml (add, new, phase) just do it.
   --new-window                resume into a new tmux window, not the left pane
   --print                     print the resume command instead of running it
   --no-launch                 mc new: don't start claude afterwards
   --force                     mc init, mc install-skill: replace what is there
+  --carry                     mc phase: keep unmet checks for the next phase
 """
 
 from __future__ import annotations
@@ -105,6 +108,48 @@ def cmd_check(name: str | None) -> int:
         ok, total, pct = checks.progress(p)
         print(f"  \033[2m=> {ok}/{total} ({round(pct)}%)\033[0m")
     return rc
+
+
+def cmd_phase(name: str, new_phase: str, carry: bool) -> int:
+    """Close the current phase and start the next one.
+
+    The mechanical half of /next-phase: record what the phase was and which
+    checks it met, clear them so the percentage measures the new phase alone,
+    and set the new name. Deciding what done means for the new phase is the
+    skill's half. Slow checks run fresh first, because the record should say
+    what was true at the close, not what the cache said last week.
+    """
+    cfg = config.load()
+    p = _project(cfg, name)
+    if not p:
+        return 2
+    if not new_phase:
+        print(f"{name} is in phase: {p.phase or '(none set)'}\n"
+              f"usage: mc phase {name} <new phase name> [--carry]", file=sys.stderr)
+        return 2
+    if new_phase == p.phase:
+        print(f"{name} is already in \"{new_phase}\"", file=sys.stderr)
+        return 2
+    slow = [c for c in p.checks if not checks.is_fast(c)]
+    if slow:
+        print(f"running {len(slow)} cmd/gh_pr check(s) for an up-to-date record…")
+    fresh = checks.run_all_slow(p) if slow else {}
+    passing = [bool(checks.evaluate_fast(p, c) if checks.is_fast(c) else fresh.get(c.name))
+               for c in p.checks]
+    past = cfg.close_phase(name, new_phase, passing, carry=carry)
+    config.save(cfg)
+    if past:
+        print(f'closed "{past.name}": {len(past.met)}/{len(passing)} checks met')
+        for n in past.met:
+            print(f"  \033[32m✓\033[0m {n}")
+        for n in past.unmet:
+            fate = "carried forward" if carry else "dropped"
+            print(f"  \033[2m✗ {n}  ({fate})\033[0m")
+    print(f'now in "{new_phase}"', end="")
+    kept = len(past.unmet) if past and carry else 0
+    print(f" with {kept} carried check(s)" if kept else ", no checks yet")
+    print("define what done means for it: /init-project in Claude Code")
+    return 0
 
 
 def cmd_report(period: str, back: int) -> int:
@@ -422,6 +467,8 @@ def _brief_lines(target: str | None) -> list[str]:
     ok, total, pct = checks.progress(p)
     headline = f"{p.phase} ({p.status})" if p.phase else p.status
     lines = [f"mission-control: {p.name} — {headline}"]
+    if p.history:
+        lines.append(f"previous phase: {p.history[-1].summary()}")
     if total:
         lines.append(f"{ok}/{total} checks passing ({round(pct)}%)")
         # Only ever suggest a *fast* check here — this runs on every session
@@ -490,22 +537,20 @@ def cmd_brief(target: str | None, as_hook: bool) -> int:
 STARTER = '# mission-control — intent only. Activity is derived, never recorded here.\n# https://github.com/StanKarz/mission-control\n#\n# status: active | blocked | paused | done | archived | ignored\n\n[meta]\n# Where projects live. `mc new` uses the first; `mc fix` searches all of them\n# when working out where a moved project went.\nproject_roots = [\n  "~/projects",\n]\n\n# Directories that have Claude Code sessions but are not projects.\n# Exact matches only.\nignore = [\n]\n\n# Asked at month end, by `m` in the TUI. Yours to write.\ncheckpoint_questions = [\n]\n\n# ── projects ────────────────────────────────────────────────────────────\n# `mc add` inside a project writes its block. Then run /init-project in\n# Claude Code (`mc install-skill` once, first) to define what "done" means\n# as checks the app can actually evaluate.\n#\n# [projects."my-project"]\n# path   = "~/projects/my-project"\n# status = "active"\n# phase  = "prototype"\n#\n#   [[projects."my-project".checks]]\n#   name  = "tests pass"\n#   type  = "cmd"          # path | cmd | git_tag | gh_pr | manual\n#   value = "pytest -q"\n'
 
 
-SKILL_SRC = Path(__file__).parent / "skills" / "init-project" / "SKILL.md"
-SKILL_DST = Path.home() / ".claude" / "skills" / "init-project" / "SKILL.md"
+SKILLS_SRC = Path(__file__).parent / "skills"
+SKILLS_DST = Path.home() / ".claude" / "skills"
 
 
-def cmd_install_skill(force: bool) -> int:
-    """Link the /init-project skill into Claude Code's user skills directory.
+def shipped_skills() -> list[str]:
+    """Names of the skills inside the package, e.g. ["init-project", "next-phase"]."""
+    return sorted(d.name for d in SKILLS_SRC.iterdir() if (d / "SKILL.md").is_file())
 
-    The skill ships inside the package, so it arrives with `uv tool install` and
-    updates with it. Only SKILL.md is linked, never the directory: a linked
-    directory sends anything Claude Code writes beside SKILL.md into the
-    package, and a backup copy of a whole skill directory registers as a second
-    skill.
-    """
-    src, dst = SKILL_SRC, SKILL_DST
+
+def _link_skill(name: str, force: bool) -> int:
+    src = SKILLS_SRC / name / "SKILL.md"
+    dst = SKILLS_DST / name / "SKILL.md"
     if dst.is_symlink() and dst.resolve() == src.resolve():
-        print(f"already installed: {dst} -> {src}")
+        print(f"already installed: /{name}")
         return 0
     if dst.exists() or dst.is_symlink():
         if not force:
@@ -519,8 +564,25 @@ def cmd_install_skill(force: bool) -> int:
             dst.rename(dst.with_name("SKILL.md.bak"))
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.symlink_to(src)
-    print(f"linked {dst} -> {src}\n\n/init-project now works in any Claude Code session.")
+    print(f"linked /{name}: {dst} -> {src}")
     return 0
+
+
+def cmd_install_skill(force: bool) -> int:
+    """Link the package's skills into Claude Code's user skills directory.
+
+    The skills ship inside the package, so they arrive with `uv tool install`
+    and update with it. Only SKILL.md is linked, never the directory: a linked
+    directory sends anything Claude Code writes beside SKILL.md into the
+    package, and a backup copy of a whole skill directory registers as a second
+    skill. Each skill is handled on its own, so one that is in the way does not
+    stop the others.
+    """
+    rc = max(_link_skill(name, force) for name in shipped_skills())
+    if rc == 0:
+        print("\n" + ", ".join(f"/{n}" for n in shipped_skills())
+              + " now work in any Claude Code session.")
+    return rc
 
 
 def cmd_init(force: bool) -> int:
@@ -623,9 +685,10 @@ def main() -> int:
     launch = "--no-launch" not in argv
     new_win = "--new-window" in argv
     print_only = "--print" in argv
+    carry = "--carry" in argv
     argv = [a for a in argv
             if a not in ("--go", "--force", "--hook", "--no-launch", "--new-window",
-                         "--print")]
+                         "--print", "--carry")]
     cmd = argv[0] if argv else ""
     if cmd in ("-h", "--help", "help"):
         print(__doc__.strip())
@@ -656,6 +719,11 @@ def main() -> int:
         return cmd_report("month" if cmd == "month" else "week", abs(back))
     if cmd == "init":
         return cmd_init(force)
+    if cmd == "phase":
+        if len(argv) < 2:
+            print("usage: mc phase <project> <new phase name> [--carry]", file=sys.stderr)
+            return 2
+        return cmd_phase(argv[1], " ".join(argv[2:]).strip(), carry)
     if cmd == "install-skill":
         return cmd_install_skill(force)
     if cmd == "add":

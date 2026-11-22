@@ -29,7 +29,7 @@ remembered, so they stay true whether or not you kept them updated.
 ```sh
 uv tool install git+https://github.com/StanKarz/mission-control
 mc init            # writes a starter config
-mc install-skill   # makes /init-project available inside Claude Code
+mc install-skill   # makes /init-project and /next-phase available inside Claude Code
 mc doctor          # lists every directory on your machine with Claude sessions
 ```
 
@@ -45,7 +45,7 @@ Requires Python 3.12+. tmux is optional; the launcher and the live
 | | where you type it | what runs |
 |---|---|---|
 | `mc add`, `mc week`, `mc fix`, … | your shell | Python in this package. Same input, same result. |
-| `/init-project` | inside a Claude Code session | a [skill](mission_control/skills/init-project/SKILL.md): written instructions Claude follows. It interviews you about what done means, then edits `progress.toml` and runs `mc doctor` to show the result. |
+| `/init-project`, `/next-phase` | inside a Claude Code session | [skills](mission_control/skills/): written instructions Claude follows. They interview you about what done means, then call `mc add` or `mc phase` and edit `progress.toml`. |
 
 The split follows the work. Tracking a directory or moving a session is
 mechanical, so it is code. Deciding what counts as done needs a conversation,
@@ -119,6 +119,16 @@ no checks shows `—`, never `0%`.
 
 The upstream benefit is the real one: it forces you to say what done *looks
 like*. "Writeup" isn't a check. "`writeup.md` exists and is over 800 words" is.
+
+### One phase at a time
+
+Checks describe the phase you're in, so the percentage answers "how far through
+*this*". When it's finished, `/next-phase` closes it. It asks whether unmet
+checks carry over, then runs `mc phase <project> "<next>"`, which records the
+old phase and which checks it met under `history`, clears them, and sets the new
+name. The skill then defines the new phase's checks. The detail screen and
+`mc brief` name the previous phase, so the record stays visible without
+inflating the number.
 
 ### Launches work into the pane next door
 

@@ -543,13 +543,15 @@ class Detail(Screen):
     def _hero_text(self) -> str:
         p = self.p
         ok, total, pct = checks.progress(p)
+        before = (f"\n[{MUTED}]   after {fit(p.history[-1].summary(), self._w - 24)}[/]"
+                  if p.history else "")
         if not total:
             return (f"[b {CYAN}]{p.phase or p.status}[/]\n"
                     f"[{DIM}]   progress not measured yet[/]\n"
-                    f"[{FAINT}]   run /init-project to define checks[/]")
+                    f"[{FAINT}]   run /init-project to define checks[/]{before}")
         return (f"[b {TEAL}]%[/]  [b {CYAN}]{p.phase or p.status}[/]\n"
                 f"[{DIM}]   {ok} of {total} checks passing[/]\n"
-                f"   {bar(pct, 30)}")
+                f"   {bar(pct, 30)}{before}")
 
     def _paint_hero(self) -> None:
         """Redraw the big number. Separate from `_paint` because it lives in its

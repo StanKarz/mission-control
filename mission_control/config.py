@@ -7,11 +7,14 @@ editing this file in Vim is a first-class workflow, not a fallback.
 from __future__ import annotations
 
 import os
+import tomllib
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
 import tomlkit
+from tomlkit.container import OutOfOrderTableProxy
+from tomlkit.items import AoT, Table
 
 def _default_config_path() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME")
@@ -40,6 +43,25 @@ class Check:
 
 
 @dataclass
+class PastPhase:
+    """A finished phase, as `mc phase` recorded it when the next one began."""
+    name: str
+    closed: str                     # ISO date
+    met: list[str] = field(default_factory=list)
+    unmet: list[str] = field(default_factory=list)
+
+    def summary(self) -> str:
+        """`ACT baseline, closed 22 Nov, 4/7 met` — one line for the hero and brief."""
+        try:
+            when = date.fromisoformat(self.closed).strftime("%-d %b")
+        except ValueError:
+            when = self.closed or "?"
+        total = len(self.met) + len(self.unmet)
+        tail = f", {len(self.met)}/{total} met" if total else ""
+        return f"{self.name}, closed {when}{tail}"
+
+
+@dataclass
 class Project:
     name: str
     path: Path
@@ -49,6 +71,7 @@ class Project:
     repos: list[Path] = field(default_factory=list)
     aliases: list[str] = field(default_factory=list)
     checks: list[Check] = field(default_factory=list)
+    history: list[PastPhase] = field(default_factory=list)
 
     @property
     def exists(self) -> bool:
@@ -92,7 +115,7 @@ class Config:
         """Point a project at its new location, as `mc mv --go` leaves it."""
         block = (self.doc.get("projects") or {}).get(name)
         if block is not None:
-            block["path"] = path
+            _set_key(block, "path", path)
 
     def set_check_done(self, name: str, index: int, done: bool) -> bool:
         """Tick or untick one `manual` check. Returns whether it wrote anything.
@@ -119,6 +142,63 @@ class Config:
         arr[index]["done"] = done
         return True
 
+    def close_phase(self, name: str, new_phase: str, passing: list[bool],
+                    carry: bool = False) -> PastPhase | None:
+        """End the current phase and start `new_phase`. Mutates `self.doc` only.
+
+        The old phase goes into the project's `history` with the names of the
+        checks it met and did not meet, then its checks are removed so the
+        percentage measures the new phase alone. A percentage that spans every
+        phase mostly reports how much of the past went well. With `carry`, unmet
+        checks stay as the first checks of the new phase.
+
+        `passing` lines up with the `checks` array by position, the same
+        addressing `set_check_done` uses. Returns the recorded phase, or None
+        when there was nothing to record (no phase name and no checks).
+
+        The edits go through the file's text rather than tomlkit's tree, because
+        tomlkit gets layout wrong in two ways here: a comment after an array
+        entry counts as part of it, so deleting the last check also deleted the
+        next section's heading; and an appended table lands under whatever
+        comment trails the project. Checks are cut out line by line, history is
+        appended at the end of the file (TOML allows a table's entries anywhere),
+        and the result is re-parsed and checked before it replaces the document.
+        """
+        block = (self.doc.get("projects") or {}).get(name)
+        if block is None:
+            return None
+        arr = block.get("checks")
+        names = [str(c.get("name", "?")) for c in arr] if arr is not None else []
+        if len(passing) != len(names):
+            raise ValueError(f"{len(passing)} results for {len(names)} checks")
+        old = str(block.get("phase", ""))
+        past = None
+        if old or names:
+            past = PastPhase(
+                name=old or "(unnamed)",
+                closed=date.today().isoformat(),
+                met=[n for n, ok in zip(names, passing) if ok],
+                unmet=[n for n, ok in zip(names, passing) if not ok],
+            )
+        keep = [i for i, ok in enumerate(passing) if carry and not ok]
+        drop = [i for i in range(len(names)) if i not in keep]
+        _set_key(block, "phase", new_phase)
+        tail = "\n" + _history_block(name, past) if past else ""
+
+        text = _cut_entries(tomlkit.dumps(self.doc), name, "checks", drop)
+        doc = tomlkit.parse(text.rstrip("\n") + "\n" + tail)
+        left = (doc["projects"][name].get("checks") or [])
+        if [str(c.get("name", "?")) for c in left] != [names[i] for i in keep]:
+            # The text cut misread this file. tomlkit's own deletion is always
+            # correct TOML; it may just take a trailing comment with it.
+            for i in reversed(drop):
+                del arr[i]
+            if not keep and arr is not None:
+                del block["checks"]
+            doc = tomlkit.parse(tomlkit.dumps(self.doc).rstrip("\n") + "\n" + tail)
+        self.doc = doc
+        return past
+
     def set_answers(self, period: str, answers: list[str]) -> None:
         """Write answers into the document, creating the table as needed.
 
@@ -139,6 +219,85 @@ class Config:
             arr.append(a)
         block["answers"] = arr
         block["answered"] = date.today().isoformat()
+
+
+def _toml_list(items: list[str]) -> str:
+    if not items:
+        return "[]"
+    return "[\n" + "".join(f"  {tomlkit.item(x).as_string()},\n" for x in items) + "]"
+
+
+def _history_block(name: str, past: PastPhase) -> str:
+    """One `[[projects."name".history]]` entry as TOML text."""
+    return (f"[[projects.{tomlkit.item(name).as_string()}.history]]\n"
+            f"phase  = {tomlkit.item(past.name).as_string()}\n"
+            f'closed = "{past.closed}"\n'
+            f"met    = {_toml_list(past.met)}\n"
+            f"unmet  = {_toml_list(past.unmet)}\n")
+
+
+def _cut_entries(text: str, project: str, key: str, drop: list[int]) -> str:
+    """Remove entries of `[[projects."project".key]]` by position, as text.
+
+    An entry runs from its header to its last non-blank, non-comment line
+    before the next header. Comments after that belong to whatever follows and
+    are left alone. Entries are numbered in file order, which is the order
+    tomlkit and every other parser give the array.
+    """
+    if not drop:
+        return text
+    lines = text.splitlines(keepends=True)
+    headers = [i for i, ln in enumerate(lines) if ln.lstrip().startswith("[")]
+    mine = []
+    for i in headers:
+        line = lines[i].strip()
+        if not line.startswith("[["):
+            continue
+        try:
+            parsed = tomllib.loads(line)
+        except tomllib.TOMLDecodeError:
+            continue
+        if list(parsed) == ["projects"] and list(parsed["projects"]) == [project] \
+                and list(parsed["projects"][project]) == [key]:
+            mine.append(i)
+    cut: set[int] = set()
+    for k in drop:
+        if k >= len(mine):
+            continue
+        start = mine[k]
+        end = next((h for h in headers if h > start), len(lines))
+        while end > start + 1 and (not lines[end - 1].strip()
+                                   or lines[end - 1].lstrip().startswith("#")):
+            end -= 1
+        if end < len(lines) and not lines[end].strip():
+            end += 1                    # and one blank line, so gaps don't pile up
+        cut.update(range(start, end))
+    return "".join(ln for i, ln in enumerate(lines) if i not in cut)
+
+
+def _set_key(block, key: str, value) -> None:
+    """Set a key on a project's table without filing it under a trailing comment.
+
+    tomlkit appends a new key after everything in the table's body, and the
+    body includes comment lines that trail the table, such as the divider for
+    the next section. That is how `desc` lines ended up beneath
+    `# ── archived`. A new key goes after the table's last existing key instead.
+    This reaches into tomlkit's container, so anything unexpected falls back to
+    a plain set, which is still correct TOML, just less tidy.
+    """
+    if key in block:
+        block[key] = value
+        return
+    # A table split across the file (its checks or history further down) is a
+    # proxy; its own keys live in the first real table.
+    table = block._tables[0] if isinstance(block, OutOfOrderTableProxy) else block
+    try:
+        body = table.value.body
+        last = next(k for k, v in reversed(body)
+                    if k is not None and not isinstance(v, (Table, AoT)))
+        table.value._insert_after(last, key, value)
+    except (AttributeError, StopIteration, KeyError, ValueError):
+        block[key] = value
 
 
 def _expand(p: str) -> Path:
@@ -173,6 +332,15 @@ def load(path: Path | None = None) -> Config:
                         done=bool(c.get("done", False)),
                     )
                     for c in body.get("checks", [])
+                ],
+                history=[
+                    PastPhase(
+                        name=str(h.get("phase", "")),
+                        closed=str(h.get("closed", "")),
+                        met=[str(m) for m in h.get("met", [])],
+                        unmet=[str(u) for u in h.get("unmet", [])],
+                    )
+                    for h in body.get("history", [])
                 ],
             )
         )

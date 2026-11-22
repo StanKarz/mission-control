@@ -816,31 +816,139 @@ def test_init_force_overwrites_and_its_absence_refuses(tmp_path, monkeypatch):
     assert cli.main() == 0 and cfg.read_text() == cli.STARTER
 
 
-def test_the_skill_ships_inside_the_package():
+def test_the_skills_ship_inside_the_package():
     from mission_control import __main__ as cli
-    text = cli.SKILL_SRC.read_text()
-    assert text.startswith("---\nname: init-project\n")
-    assert "~/dotfiles" not in text and "Desktop" not in text, \
-        "the shipped skill must not point at one machine's layout"
+    assert cli.shipped_skills() == ["init-project", "next-phase"]
+    for name in cli.shipped_skills():
+        text = (cli.SKILLS_SRC / name / "SKILL.md").read_text()
+        assert text.startswith(f"---\nname: {name}\n")
+        assert "~/dotfiles" not in text and "Desktop" not in text, \
+            "a shipped skill must not point at one machine's layout"
 
 
 def test_install_skill_links_once_and_never_clobbers(tmp_path, monkeypatch):
     from mission_control import __main__ as cli
+    monkeypatch.setattr(cli, "SKILLS_DST", tmp_path / "skills")
     dst = tmp_path / "skills" / "init-project" / "SKILL.md"
-    monkeypatch.setattr(cli, "SKILL_DST", dst)
+    other = tmp_path / "skills" / "next-phase" / "SKILL.md"
 
     assert cli.cmd_install_skill(force=False) == 0
-    assert dst.is_symlink() and dst.resolve() == cli.SKILL_SRC.resolve()
+    assert dst.is_symlink() and other.is_symlink()
+    assert dst.resolve() == (cli.SKILLS_SRC / "init-project" / "SKILL.md").resolve()
     assert cli.cmd_install_skill(force=False) == 0, "a second run is a no-op"
 
     dst.unlink()
+    other.unlink()
     dst.write_text("someone's own edits")
     assert cli.cmd_install_skill(force=False) == 2
     assert dst.read_text() == "someone's own edits"
+    assert other.is_symlink(), "one skill in the way must not block the rest"
 
     assert cli.cmd_install_skill(force=True) == 0
     assert dst.is_symlink()
     assert (dst.parent / "SKILL.md.bak").read_text() == "someone's own edits"
+
+
+# ── mc phase: closing one phase and starting the next ────────────────────
+PHASED = """\
+[meta]
+project_roots = ["{root}"]
+
+[projects."demo"]
+path  = "{proj}"
+phase = "baselines"
+
+[[projects."demo".checks]]
+name  = "baseline run"
+type  = "path"
+value = "results.json"
+
+[[projects."demo".checks]]
+name  = "suite green"
+type  = "cmd"
+value = "false"
+
+[[projects."demo".checks]]
+name  = "picked the reward"
+type  = "manual"
+done  = true
+"""
+
+
+def _phased(tmp_path, monkeypatch):
+    from mission_control import checks
+    proj = tmp_path / "projects" / "demo"
+    proj.mkdir(parents=True)
+    (proj / "results.json").write_text("{}")
+    cfg = tmp_path / "progress.toml"
+    cfg.write_text(PHASED.format(root=proj.parent, proj=proj))
+    monkeypatch.setattr(config, "PATH", cfg)
+    monkeypatch.setattr(checks, "CACHE", tmp_path / "checks.json")
+    return cfg, proj
+
+
+def _demo(cfg):
+    return next(p for p in config.load(cfg).projects if p.name == "demo")
+
+
+def test_phase_records_the_old_one_and_clears_its_checks(tmp_path, monkeypatch, capsys):
+    cfg, _ = _phased(tmp_path, monkeypatch)
+    assert _run(["phase", "demo", "writeup", "draft"], monkeypatch) == 0
+    p = _demo(cfg)
+    assert p.phase == "writeup draft", "unquoted words join into one name"
+    assert p.checks == [], "the new phase starts from its own checks, not the old 2/3"
+    [past] = p.history
+    assert past.name == "baselines"
+    assert past.met == ["baseline run", "picked the reward"]
+    assert past.unmet == ["suite green"]
+    assert "2/3 checks met" in capsys.readouterr().out
+
+
+def test_phase_carry_keeps_only_the_unmet_checks(tmp_path, monkeypatch):
+    cfg, _ = _phased(tmp_path, monkeypatch)
+    assert _run(["phase", "demo", "writeup", "--carry"], monkeypatch) == 0
+    p = _demo(cfg)
+    assert [c.name for c in p.checks] == ["suite green"]
+    assert p.checks[0].value == "false", "a carried check keeps its predicate"
+    assert p.history[0].unmet == ["suite green"], "carried or not, it was unmet"
+
+
+def test_phase_runs_slow_checks_fresh_rather_than_trusting_the_cache(tmp_path, monkeypatch):
+    """The record should say what was true at the close. A pass cached last
+    week for a command that now fails must not be written into history."""
+    from mission_control import checks
+    cfg, _ = _phased(tmp_path, monkeypatch)
+    checks.record(_demo(cfg), {"suite green": True})
+    assert _run(["phase", "demo", "writeup"], monkeypatch) == 0
+    assert _demo(cfg).history[0].unmet == ["suite green"]
+
+
+def test_phase_refuses_the_phase_it_is_already_in(tmp_path, monkeypatch):
+    cfg, _ = _phased(tmp_path, monkeypatch)
+    before = cfg.read_text()
+    assert _run(["phase", "demo", "baselines"], monkeypatch) == 2
+    assert _run(["phase", "demo"], monkeypatch) == 2, "no new name is a usage error"
+    assert cfg.read_text() == before
+
+
+def test_history_accumulates_in_order(tmp_path, monkeypatch):
+    cfg, _ = _phased(tmp_path, monkeypatch)
+    _run(["phase", "demo", "writeup"], monkeypatch)
+    _run(["phase", "demo", "ship"], monkeypatch)
+    p = _demo(cfg)
+    assert [h.name for h in p.history] == ["baselines", "writeup"]
+    assert p.history[1].met == [] and p.history[1].unmet == []
+    assert p.history[1].summary().startswith("writeup, closed ")
+    assert "met" not in p.history[1].summary(), "no checks means no x/y to report"
+
+
+def test_brief_names_the_previous_phase(tmp_path, monkeypatch):
+    from mission_control import __main__ as cli
+    _, proj = _phased(tmp_path, monkeypatch)
+    _run(["phase", "demo", "writeup"], monkeypatch)
+    lines = cli._brief_lines(str(proj))
+    assert any(ln.startswith("previous phase: baselines, closed ") and ln.endswith("2/3 met")
+               for ln in lines), lines
 
 
 # ── mc mv takes the config with it ───────────────────────────────────────
@@ -908,3 +1016,54 @@ def test_fix_repairs_the_path_and_the_sessions_after_a_plain_mv(tmp_path, monkey
     assert [d.name for d in store.iterdir()] == [slug(archived / "demo")]
     assert _run(["fix"], monkeypatch) == 0
     assert "nothing stranded" in capsys.readouterr().out
+
+
+LAYOUT = """\
+[projects."demo"]
+path   = "/nowhere/demo"
+status = "active"
+# ── archived ──────────
+
+[projects."old"]
+path = "/nowhere/old"
+
+[[projects."demo".checks]]
+name  = "a"
+type  = "manual"
+done  = true
+
+[[projects."demo".checks]]
+name  = "b"
+type  = "manual"
+done  = false
+
+# ── the next section's heading ──────────
+
+[[projects."old".checks]]
+name  = "x"
+type  = "manual"
+"""
+
+
+def test_closing_a_phase_keeps_the_comments_around_it():
+    """tomlkit counts a comment after an array entry as part of the entry, so
+    deleting the last check deleted the next section's heading with it; and a
+    new key lands under whatever comment trails the table."""
+    import tomlkit
+    cfg = config.Config(tomlkit.parse(LAYOUT), [], [])
+    cfg.close_phase("demo", "next", [True, False])
+    out = tomlkit.dumps(cfg.doc)
+    assert "# ── the next section's heading" in out
+    assert out.index('phase = "next"') < out.index("# ── archived"), \
+        "a new key belongs above the divider that trails its table"
+    assert out.rstrip().endswith('unmet  = [\n  "b",\n]')
+    assert [c["name"] for c in cfg.doc["projects"]["old"]["checks"]] == ["x"]
+
+
+def test_closing_a_phase_falls_back_to_tomlkit_if_the_text_cut_misreads(monkeypatch):
+    import tomlkit
+    monkeypatch.setattr(config, "_cut_entries", lambda text, *a: text)
+    cfg = config.Config(tomlkit.parse(LAYOUT), [], [])
+    cfg.close_phase("demo", "next", [True, False], carry=True)
+    assert [c["name"] for c in cfg.doc["projects"]["demo"]["checks"]] == ["b"]
+    assert cfg.doc["projects"]["demo"]["history"][0]["met"] == ["a"]

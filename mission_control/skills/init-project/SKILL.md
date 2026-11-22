@@ -42,9 +42,10 @@ Five check types exist. Nothing else does:
   project is keyed by name but matched by `path`.
 
 Read the project's current block, including any existing
-`[[projects."name".checks]]`. If checks already exist, say what's there and
-ask whether this run is adding to the current phase, or defining the next one
-— don't restart from zero.
+`[[projects."name".checks]]`. If checks already exist, say what's there: this
+run adds to the current phase, it does not restart from zero. If the person
+actually means the phase is over and the next one is starting, stop and use
+/next-phase, which records the finished phase and clears its checks first.
 
 ## 2. Read what already exists
 
@@ -71,8 +72,8 @@ what the phase names roughly look like (3–5 words each is plenty — "baseline
 checks for the phase that's actually active right now. Future phases aren't
 designed yet; checks written against them today are a guess, and guesses are
 exactly the kind of thing this tool exists to replace with fact. Add their
-checks when they become current — this skill is meant to be re-run per phase,
-not once per project.
+checks when they become current, with /next-phase, which closes this phase
+and then hands back to this skill for the new one.
 
 ## 4. Draw out concrete checks for the current phase
 

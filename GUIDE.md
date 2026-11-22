@@ -30,7 +30,7 @@ It reads two sources and owns neither:
 
 | source                                      | holds                                                         | who writes it                                                 |
 | ------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------- |
-| `~/.config/mission-control/progress.toml` | **intent**: what you're working on, what "done" means | you, `mc new` / `mc add`, and `/init-project`              |
+| `~/.config/mission-control/progress.toml` | **intent**: what you're working on, what "done" means | you, `mc` commands, `/init-project` and `/next-phase` |
 | `~/.claude/projects/`                     | **activity**: sessions, titles, edits                 | Claude Code. Read-only to us, except `fix`/`mv`/`retire` |
 
 Plus `git log` for commits. **Nothing about activity is ever recorded in the
@@ -44,16 +44,19 @@ config.** It's derived every time.
 
 - Anything that moves session data (`fix`, `mv`, `retire`, `unretire`) is a
   **dry run unless you pass `--go`**. It archives to `~/.claude/archive/` first
-  and verifies transcript line counts after. Commands that only edit
-  `progress.toml` (`add`, `new`) just do it, and `init` refuses to replace an
-  existing config without `--force`.
+  and verifies transcript line counts after. `mv --go` and `fix --go` also
+  update the project's `path`. Commands that only edit `progress.toml` (`add`,
+  `new`, `phase`) just do it, and `init` refuses to replace an existing config
+  without `--force`.
 - `mc` with no arguments opens the TUI. Everything else prints and exits, so it
   composes with pipes and shell startup files.
 
-`/init-project` is the odd one out: it is a Claude Code skill, typed inside a
-Claude session rather than your shell, and it is Claude following written
-instructions rather than code running. `mc install-skill` links it into
-`~/.claude/skills/` once; after that it is there in every session.
+`/init-project` and `/next-phase` are the odd ones out: they are Claude Code
+skills, typed inside a Claude session rather than your shell, and they are
+Claude following written instructions rather than code running. Each does the
+conversational half of a job and calls an `mc` command for the mechanical half
+(`mc add`, `mc phase`). `mc install-skill` links them into `~/.claude/skills/`
+once; after that they are there in every session.
 
 The four you'll actually type daily:
 
@@ -67,7 +70,8 @@ mc add                # track the directory you're standing in
 Useful flags: `--print` (show the command, don't run it), `--new-window` (open
 in a fresh tmux window instead of the left pane), `--no-launch` (`mc new`
 without dropping into Claude), `--hook` (`mc brief` as JSON for `SessionStart`),
-`--force` (`mc init` and `mc install-skill`, replace what is there).
+`--force` (`mc init` and `mc install-skill`, replace what is there), `--carry`
+(`mc phase`, keep unmet checks for the next phase).
 
 ### Keys
 
@@ -193,12 +197,36 @@ A `manual` check needs those three fields. The other four types take `value`
 instead of `done`, holding the path, tag, shell command or PR. Press `r` in the
 roster to pick it up.
 
-Re-running **`/init-project`** is the other route and the better one when the
-phase has moved on. It appends rather than replaces, and it's meant to be run
-once per phase rather than once per project.
+Re-running **`/init-project`** is the other route. It adds to the current
+phase rather than replacing anything.
 
 Aim for three to six checks per phase. Fewer and the percentage is too coarse to
 mean anything, more and it's busywork.
+
+### When a phase is done
+
+Run **`/next-phase`** in Claude Code. It shows the phase with fresh check
+results, asks whether each unmet check carries over or drops, proposes the next
+phase's name (from a roadmap in `CLAUDE.md` if you keep one), then runs:
+
+```sh
+mc phase robotics "SmolVLA fine-tune" --carry
+```
+
+That appends to the end of `progress.toml`:
+
+```toml
+[[projects."robotics".history]]
+phase  = "ACT baseline: 20 trials by 20 Dec"
+closed = "2026-12-20"
+met    = ["dataset ≥ 50 episodes", "ACT run filmed"]
+unmet  = ["20 trials logged"]
+```
+
+clears the old checks (keeping unmet ones with `--carry`), sets `phase`, and
+hands back to `/init-project` for the new checks. The roadmap stays as prose in
+`CLAUDE.md`; only the running phase gets predicates. `mc phase` works on its
+own too, if you'd rather write the new checks by hand.
 
 ### Weekly and monthly
 
@@ -373,8 +401,8 @@ sessions indefinitely.
 ~/.claude/projects/<slug>/*.jsonl         sessions, read-only to us
 ~/.claude/archive/                        everything fix/mv/retire moved
 ~/.cache/mission-control/                 parsed-session and check caches
-~/.claude/skills/init-project/SKILL.md    link to the /init-project skill, which
-                                          ships in mission_control/skills/
+~/.claude/skills/<name>/SKILL.md          links to /init-project and /next-phase,
+                                          which ship in mission_control/skills/
 ```
 
 Caches are disposable: delete them and they rebuild.
