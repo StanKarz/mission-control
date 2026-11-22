@@ -564,7 +564,7 @@ def test_every_command_in_the_usage_text_actually_dispatches():
     """The usage block is hand-written, so it can drift from the dispatch."""
     import re
     from mission_control import __main__ as cli
-    named = set(re.findall(r"^  mc ([a-z]+)", cli.__doc__, re.M))
+    named = set(re.findall(r"^  mc ([a-z][a-z-]*)", cli.__doc__, re.M))
     source = Path(cli.__file__).read_text()
     for name in named:
         assert f'"{name}"' in source, f"usage lists `mc {name}` but nothing dispatches it"
@@ -775,7 +775,7 @@ def test_runs_claude_matches_the_launch_directory_only(tmp_path):
     assert not launcher.runs_claude(proj, set())
 
 
-# ── mc add / mc init ──────────────────────────────────
+# ── mc add / mc init / mc install-skill ──────────────────────────────────
 def test_add_lands_below_meta_in_a_starter_config(tmp_path):
     """The starter header lists the valid statuses, "archived" among them, and
     that comment used to be taken for the archived section."""
@@ -815,3 +815,29 @@ def test_init_force_overwrites_and_its_absence_refuses(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["mc", "init", "--force"])
     assert cli.main() == 0 and cfg.read_text() == cli.STARTER
 
+
+def test_the_skill_ships_inside_the_package():
+    from mission_control import __main__ as cli
+    text = cli.SKILL_SRC.read_text()
+    assert text.startswith("---\nname: init-project\n")
+    assert "~/dotfiles" not in text and "Desktop" not in text, \
+        "the shipped skill must not point at one machine's layout"
+
+
+def test_install_skill_links_once_and_never_clobbers(tmp_path, monkeypatch):
+    from mission_control import __main__ as cli
+    dst = tmp_path / "skills" / "init-project" / "SKILL.md"
+    monkeypatch.setattr(cli, "SKILL_DST", dst)
+
+    assert cli.cmd_install_skill(force=False) == 0
+    assert dst.is_symlink() and dst.resolve() == cli.SKILL_SRC.resolve()
+    assert cli.cmd_install_skill(force=False) == 0, "a second run is a no-op"
+
+    dst.unlink()
+    dst.write_text("someone's own edits")
+    assert cli.cmd_install_skill(force=False) == 2
+    assert dst.read_text() == "someone's own edits"
+
+    assert cli.cmd_install_skill(force=True) == 0
+    assert dst.is_symlink()
+    assert (dst.parent / "SKILL.md.bak").read_text() == "someone's own edits"

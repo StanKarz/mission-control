@@ -26,6 +26,7 @@ maintain
   mc doctor                   session-store health; exit 1 if anything is stranded
   mc fix                      relink stranded slugs to where projects now live
   mc init                     write a starter config
+  mc install-skill            make /init-project available inside Claude Code
 
 flags
   --go                        actually do it; anything that mutates is a dry
@@ -33,7 +34,7 @@ flags
   --new-window                resume into a new tmux window, not the left pane
   --print                     print the resume command instead of running it
   --no-launch                 mc new: don't start claude afterwards
-  --force                     mc init: replace an existing config
+  --force                     mc init, mc install-skill: replace what is there
 """
 
 from __future__ import annotations
@@ -440,7 +441,40 @@ def cmd_brief(target: str | None, as_hook: bool) -> int:
     return 0
 
 
-STARTER = '# mission-control — intent only. Activity is derived, never recorded here.\n# https://github.com/StanKarz/mission-control\n#\n# status: active | blocked | paused | done | archived | ignored\n\n[meta]\n# Where projects live. `mc new` uses the first; `mc fix` searches all of them\n# when working out where a moved project went.\nproject_roots = [\n  "~/projects",\n]\n\n# Directories that have Claude Code sessions but are not projects.\n# Exact matches only.\nignore = [\n]\n\n# Asked at month end, by `m` in the TUI. Yours to write.\ncheckpoint_questions = [\n]\n\n# ── projects ────────────────────────────────────────────────────────────\n# Add one block per project, then run /init-project inside it to define\n# what "done" means as checks the app can actually evaluate.\n#\n# [projects."my-project"]\n# path   = "~/projects/my-project"\n# status = "active"\n# phase  = "prototype"\n#\n#   [[projects."my-project".checks]]\n#   name  = "tests pass"\n#   type  = "cmd"          # path | cmd | git_tag | gh_pr | manual\n#   value = "pytest -q"\n'
+STARTER = '# mission-control — intent only. Activity is derived, never recorded here.\n# https://github.com/StanKarz/mission-control\n#\n# status: active | blocked | paused | done | archived | ignored\n\n[meta]\n# Where projects live. `mc new` uses the first; `mc fix` searches all of them\n# when working out where a moved project went.\nproject_roots = [\n  "~/projects",\n]\n\n# Directories that have Claude Code sessions but are not projects.\n# Exact matches only.\nignore = [\n]\n\n# Asked at month end, by `m` in the TUI. Yours to write.\ncheckpoint_questions = [\n]\n\n# ── projects ────────────────────────────────────────────────────────────\n# `mc add` inside a project writes its block. Then run /init-project in\n# Claude Code (`mc install-skill` once, first) to define what "done" means\n# as checks the app can actually evaluate.\n#\n# [projects."my-project"]\n# path   = "~/projects/my-project"\n# status = "active"\n# phase  = "prototype"\n#\n#   [[projects."my-project".checks]]\n#   name  = "tests pass"\n#   type  = "cmd"          # path | cmd | git_tag | gh_pr | manual\n#   value = "pytest -q"\n'
+
+
+SKILL_SRC = Path(__file__).parent / "skills" / "init-project" / "SKILL.md"
+SKILL_DST = Path.home() / ".claude" / "skills" / "init-project" / "SKILL.md"
+
+
+def cmd_install_skill(force: bool) -> int:
+    """Link the /init-project skill into Claude Code's user skills directory.
+
+    The skill ships inside the package, so it arrives with `uv tool install` and
+    updates with it. Only SKILL.md is linked, never the directory: a linked
+    directory sends anything Claude Code writes beside SKILL.md into the
+    package, and a backup copy of a whole skill directory registers as a second
+    skill.
+    """
+    src, dst = SKILL_SRC, SKILL_DST
+    if dst.is_symlink() and dst.resolve() == src.resolve():
+        print(f"already installed: {dst} -> {src}")
+        return 0
+    if dst.exists() or dst.is_symlink():
+        if not force:
+            print(f"{dst} already exists and is not this package's skill\n"
+                  f"  mc install-skill --force    replace it (a real file is kept as .bak)",
+                  file=sys.stderr)
+            return 2
+        if dst.is_symlink():
+            dst.unlink()
+        else:
+            dst.rename(dst.with_name("SKILL.md.bak"))
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.symlink_to(src)
+    print(f"linked {dst} -> {src}\n\n/init-project now works in any Claude Code session.")
+    return 0
 
 
 def cmd_init(force: bool) -> int:
@@ -576,6 +610,8 @@ def main() -> int:
         return cmd_report("month" if cmd == "month" else "week", abs(back))
     if cmd == "init":
         return cmd_init(force)
+    if cmd == "install-skill":
+        return cmd_install_skill(force)
     if cmd == "add":
         return cmd_add(argv[1] if len(argv) > 1 else None)
     if cmd == "unretire":
