@@ -28,13 +28,41 @@ remembered, so they stay true whether or not you kept them updated.
 
 ```sh
 uv tool install git+https://github.com/StanKarz/mission-control
-mc init          # writes a starter config
-mc doctor        # lists every directory on your machine with Claude sessions
+mc init            # writes a starter config
+mc install-skill   # makes /init-project available inside Claude Code
+mc doctor          # lists every directory on your machine with Claude sessions
 ```
 
-Add the ones you care about to the config, then run `mc`.
+Then, for each project you care about, open Claude Code in it and run
+`/init-project`. It tracks the directory if it isn't yet and writes its checks.
+Run `mc` to see the roster.
 
-Requires Python 3.12+. tmux is optional; only the launcher needs it.
+Requires Python 3.12+. tmux is optional; the launcher and the live
+"needs you" state use it.
+
+### Two kinds of command
+
+| | where you type it | what runs |
+|---|---|---|
+| `mc add`, `mc week`, `mc fix`, … | your shell | Python in this package. Same input, same result. |
+| `/init-project` | inside a Claude Code session | a [skill](mission_control/skills/init-project/SKILL.md): written instructions Claude follows. It interviews you about what done means, then edits `progress.toml` and runs `mc doctor` to show the result. |
+
+The split follows the work. Tracking a directory or moving a session is
+mechanical, so it is code. Deciding what counts as done needs a conversation,
+so it is a skill.
+
+---
+
+## How it works
+
+<p align="center">
+  <img src="docs/architecture.svg" width="820" alt="Three sources feed mc: progress.toml, written by you, holds intent; Claude Code's transcripts hold activity; git log holds commits. mc derives every view from them on open. Its only writes are to progress.toml, keystrokes sent to a tmux pane, and session directories moved by fix, mv and retire when --go is passed.">
+</p>
+
+mc reads three sources and owns none of the activity in them. Your
+`progress.toml` says what you intend; Claude Code's transcripts and `git log`
+say what happened. Every percentage, sparkline and report is derived from those
+on open, so there is no second copy of the activity to fall out of date.
 
 ---
 
@@ -83,10 +111,11 @@ checklist with extra steps.
 `path`, `git_tag` and `manual` are cheap and evaluate on every open. `cmd` and
 `gh_pr` shell out or hit the network, so they never run in a render path. Press
 `c` (or run `mc check`) to evaluate them; the cached result counts towards the
-percentage until you run them again.
+percentage until you run them again, and the detail screen shows when that was.
 
-Progress is `passing ÷ total`, recomputed every time, so it can't drift. A
-project with no checks shows `—`, never `0%`.
+Progress is `passing ÷ total`, recomputed every time. The three cheap types
+can't drift; the two cached ones are as fresh as your last `c`. A project with
+no checks shows `—`, never `0%`.
 
 The upstream benefit is the real one: it forces you to say what done *looks
 like*. "Writeup" isn't a check. "`writeup.md` exists and is over 800 words" is.
@@ -95,16 +124,34 @@ like*. "Writeup" isn't a check. "`writeup.md` exists and is over 800 words" is.
 
 `mc work` gets you the layout: your shell where you are, the roster beside it,
 reusing an existing split rather than adding a third pane. From there, `o` on a
-row sends `cd <path> && claude --resume <id>` to the tmux pane on your left. If that pane is busy (usually, since it's where Claude runs) the send is
-**refused** rather than typed into the running program as a prompt, and `w`
-opens a new window instead.
+row makes mc run `tmux send-keys`, which types
+`cd <path> && claude --resume <id>` into the pane on your left as if you had
+typed it yourself. The id is that project's most recent session.
+
+Typed keys go to whatever program is reading that pane. A shell runs them; a
+running Claude would take them as a prompt and submit it. So mc first asks tmux
+what is in the foreground there, and if it isn't a shell the send is
+**refused**, and `w` opens a new window instead. If there is no pane to the
+left at all, `o` makes one.
 
 ### Tells you when you're free
 
 Any project with a running session shows `◆ working 4m` or `◆ needs you`,
-refreshed every few seconds from the tail of the live transcript. Useful during
-a long agent run, when the honest options are otherwise "stare at it" or "start
-a second session and hold two mental stacks".
+refreshed every four seconds. Useful during a long agent run, when the honest
+options are otherwise "stare at it" or "start a second session and hold two
+mental stacks".
+
+Two signals feed it. The tail of the newest transcript says *what* the session
+is doing: a final assistant message with `stop_reason: end_turn` means Claude
+has finished its turn. tmux says *whether it is still open*, by listing which
+panes have Claude in the foreground and in which directory. The second one
+matters because Claude writes nothing while it waits for you, so on disk a
+finished session and a closed one look the same. Outside tmux, mc falls back to
+treating a transcript untouched for 90 seconds as closed.
+
+One blind spot: a tool call waiting on a permission prompt looks exactly like
+one that is running slowly, so it shows as `working`. A count that keeps
+climbing usually means a prompt.
 
 ### Rolls up the week and the month
 
@@ -118,8 +165,8 @@ Per project, each in its own colour: what was pushed, what was worked on (the
 session titles Claude writes for itself), how many edits, and where the checks
 stand. Plus which projects went quiet.
 
-Nothing is summarised by a model, the commit message *is* the summary, written
-by whoever made the change. The month view is also what the checkpoint screen
+mc makes no model calls of its own: the commit message *is* the summary,
+written by whoever made the change. The month view is also what the checkpoint screen
 shows.
 
 ### Keeps sessions attached to their projects
@@ -200,7 +247,7 @@ changes how you work, and not for the better.
 ## Development
 
 ```sh
-uv run pytest        # 112 tests, ~10s
+uv run pytest        # 121 tests, ~10s
 ```
 
 Tests are weighted towards where a bug is silent and expensive: slug encoding,

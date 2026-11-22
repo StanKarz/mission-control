@@ -19,8 +19,8 @@ Three parts make that work.
 app evaluates, not a box you tick, so the percentage is measured on every open
 and can't drift.
 
-**A launcher.** Highlight a project, press `o`, and the resume command is typed
-into the tmux pane on your left.
+**A launcher.** Highlight a project, press `o`, and mc has tmux type the resume
+command into the pane on your left (`tmux send-keys`), as if you had typed it.
 
 **A repair tool, when you need one.** Claude Code names each session directory
 after the absolute path you launched from, so moving a project silently breaks
@@ -30,7 +30,7 @@ It reads two sources and owns neither:
 
 | source                                      | holds                                                         | who writes it                                                 |
 | ------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------- |
-| `~/.config/mission-control/progress.toml` | **intent**: what you're working on, what "done" means | you, and `mc new` / `/init-project`                        |
+| `~/.config/mission-control/progress.toml` | **intent**: what you're working on, what "done" means | you, `mc new` / `mc add`, and `/init-project`              |
 | `~/.claude/projects/`                     | **activity**: sessions, titles, edits                 | Claude Code. Read-only to us, except `fix`/`mv`/`retire` |
 
 Plus `git log` for commits. **Nothing about activity is ever recorded in the
@@ -42,10 +42,18 @@ config.** It's derived every time.
 
 `mc --help` lists them all. Two rules cover most of the surface:
 
-- Anything that mutates is a **dry run unless you pass `--go`**. It archives to
-  `~/.claude/archive/` first and verifies transcript line counts after.
+- Anything that moves session data (`fix`, `mv`, `retire`, `unretire`) is a
+  **dry run unless you pass `--go`**. It archives to `~/.claude/archive/` first
+  and verifies transcript line counts after. Commands that only edit
+  `progress.toml` (`add`, `new`) just do it, and `init` refuses to replace an
+  existing config without `--force`.
 - `mc` with no arguments opens the TUI. Everything else prints and exits, so it
   composes with pipes and shell startup files.
+
+`/init-project` is the odd one out: it is a Claude Code skill, typed inside a
+Claude session rather than your shell, and it is Claude following written
+instructions rather than code running. `mc install-skill` links it into
+`~/.claude/skills/` once; after that it is there in every session.
 
 The four you'll actually type daily:
 
@@ -58,7 +66,8 @@ mc add                # track the directory you're standing in
 
 Useful flags: `--print` (show the command, don't run it), `--new-window` (open
 in a fresh tmux window instead of the left pane), `--no-launch` (`mc new`
-without dropping into Claude), `--hook` (`mc brief` as JSON for `SessionStart`).
+without dropping into Claude), `--hook` (`mc brief` as JSON for `SessionStart`),
+`--force` (`mc init` and `mc install-skill`, replace what is there).
 
 ### Keys
 
@@ -116,14 +125,18 @@ instead, which takes the current directory by default:
 cd ~/projects/existing-thing && mc add
 ```
 
-The two are different steps, not alternatives: `mc new` / `mc add` make the
-project *known* (a `[projects."name"]` block). `/init-project` defines what
-*done* means (the checks). You need both.
+Those make the project *known* (a `[projects."name"]` block). **`/init-project`**,
+run inside Claude, defines what *done* means: it works out the checks for the
+phase you're on and writes them into the config. If the directory isn't tracked
+yet it runs `mc add` itself, so for a directory that already exists,
+`/init-project` on its own is enough.
 
-Write a `CLAUDE.md` to scope it, then **`/init-project`** inside Claude. It
-works out what *done* means for the phase you're on and writes it into the
-config as checks the app can evaluate. It covers the current phase only, since
-future phases are guesses and guesses are what this replaces.
+It reads `CLAUDE.md`, the README and recent commits first if they exist, so it
+can ask about your project rather than in general and point checks at real
+files. None of them are required; in an empty directory it asks for a short
+goal first. Either way you say what done means and it turns that into
+predicates. It covers the current phase only, since future phases are guesses
+and guesses are what this replaces.
 
 A one-off session that isn't a project? **Don't add it at all.** Unlisted means
 invisible; `doctor` will note its sessions under `UNTRACKED`, which counts as
@@ -134,8 +147,6 @@ zero problems.
 ```sh
 mc work     # your shell stays here, the roster opens beside it
 ```
-
-Worth a shell alias: `work() { mc work; }`.
 
 You get two panes either way. In a fresh window it splits; in a window you had
 already split by hand it uses the pane that's there rather than adding a third.
@@ -152,7 +163,11 @@ already exists and is an idle shell, it types there instead. If Claude is
 already running there it refuses, since keystrokes would be submitted as a
 *prompt*, and `w` opens a new window instead.
 
-During a long run, the roster shows `◆ working 4m` or `◆ needs you`.
+During a long run, the roster shows `◆ working 4m` or `◆ needs you`. The
+transcript tail says which; tmux says the session is still open, so `needs you`
+stays up until you answer, however long you were away. A Claude started
+outside tmux can't be seen that way, so its `needs you` lapses after 90 seconds
+without a write.
 
 When you've done something a `cmd` check measures, press `c`. `path` and
 `git_tag` checks re-evaluate on every open, so they need nothing.
@@ -260,10 +275,11 @@ Code deletes the transcripts after `cleanupPeriodDays` (30 by default), so the
 slug goes by itself. Until then `doctor` lists it under STRANDED and exits 1.
 That is noise rather than a problem, and `mc fix` declines to guess where it went.
 
-To clear one sooner, `claude project purge ~/Desktop/projects/<name>` deletes
-the transcripts, the matching prompt history and the trust entry. It prints a
-plan and asks first, and `--dry-run` shows the plan without touching anything.
-Unlike everything `mc` does, it cannot be undone.
+To clear one sooner, `claude purge ~/Desktop/projects/<name>` deletes its
+transcripts, tasks, file history and its entry in `~/.claude.json`. It asks
+first, and `--dry-run` lists what would go without touching anything. Unlike
+everything `mc` does, it cannot be undone. (Older Claude Code versions called
+this `claude project purge`.)
 
 ---
 
@@ -298,8 +314,9 @@ of this app.
 the network, so they never run in a render path; the app would stall every few
 seconds. Press `c`, or run `mc check`. Results are cached and count towards the
 percentage, with the last-run time shown. A check that has never run reports as
-unresolved rather than failing, so the number never overstates. `c` works from
-the roster and from the detail screen.
+unresolved rather than failing, so the number never overstates. A cached pass
+does go stale, though: it counts until the next `c`, whatever has changed since.
+`c` works from the roster and from the detail screen.
 
 **2. `space` only ticks `manual` checks.** Overriding a `path` or `cmd` check by
 hand would leave a stored answer sitting beside a predicate that disagrees with
@@ -354,7 +371,8 @@ sessions indefinitely.
 ~/.claude/projects/<slug>/*.jsonl         sessions, read-only to us
 ~/.claude/archive/                        everything fix/mv/retire moved
 ~/.cache/mission-control/                 parsed-session and check caches
-~/.claude/skills/init-project/            the /init-project skill
+~/.claude/skills/init-project/SKILL.md    link to the /init-project skill, which
+                                          ships in mission_control/skills/
 ```
 
 Caches are disposable: delete them and they rebuild.

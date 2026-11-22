@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 460" width="900" height="460" role="img" aria-labelledby="mcd-title mcd-desc">
+  <title id="mcd-title">How mission control's data flows</title>
+  <desc id="mcd-desc">Three sources feed mc: progress.toml, written by you, holds intent; Claude Code's transcripts hold activity; git log holds commits. mc derives every view from them on open. Its only writes are config edits back to progress.toml, session directories moved by fix, mv and retire with --go, and keystrokes sent to a tmux pane, which it also asks which panes are running Claude.</desc>
+  <style>
+  .box { stroke: #d4cbbe; stroke-width: 1; }
+  .source, .output { fill: #ede8de; }
+  .core { fill: #e8e2d6; stroke: #c4602a; stroke-width: 1.25; }
+  .title { font: 700 14px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #2c2418; }
+  .tag { font: 400 11.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #c4602a; letter-spacing: 0.04em; }
+  .kicker { font: 400 10.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #c4602a; letter-spacing: 0.12em; text-transform: uppercase; }
+  .body { font: 400 12.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #6b5d4d; }
+  .core-name { font: 700 28px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #c4602a; }
+  .core-line { font: 700 13.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #2c2418; }
+  .section { font: 400 10.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #6b5d4d; letter-spacing: 0.12em; text-transform: uppercase; }
+  .arrow { stroke-width: 1.5; fill: none; }
+  .arrow.read { stroke: #6b5d4d; }
+  .arrow.write { stroke: #c4602a; stroke-dasharray: 5 4; }
+  .head-read { fill: #6b5d4d; }
+  .head-write { fill: #c4602a; }
+  .label { font: 400 11.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
+  .label.read { fill: #6b5d4d; }
+  .label.write { fill: #c4602a; }
+  .legend { font: 400 11.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #6b5d4d; }
+
+  @media (prefers-color-scheme: dark) {
+  .box { stroke: #3d3529; stroke-width: 1; }
+  .source, .output { fill: #252019; }
+  .core { fill: #2c261e; stroke: #e07c3e; stroke-width: 1.25; }
+  .title { font: 700 14px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #e8e0d4; }
+  .tag { font: 400 11.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #e07c3e; letter-spacing: 0.04em; }
+  .kicker { font: 400 10.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #e07c3e; letter-spacing: 0.12em; text-transform: uppercase; }
+  .body { font: 400 12.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #a39787; }
+  .core-name { font: 700 28px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #e07c3e; }
+  .core-line { font: 700 13.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #e8e0d4; }
+  .section { font: 400 10.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #a39787; letter-spacing: 0.12em; text-transform: uppercase; }
+  .arrow { stroke-width: 1.5; fill: none; }
+  .arrow.read { stroke: #a39787; }
+  .arrow.write { stroke: #e07c3e; stroke-dasharray: 5 4; }
+  .head-read { fill: #a39787; }
+  .head-write { fill: #e07c3e; }
+  .label { font: 400 11.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
+  .label.read { fill: #a39787; }
+  .label.write { fill: #e07c3e; }
+  .legend { font: 400 11.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fill: #a39787; }
+  }
+  </style>
+  <defs><marker id="mcd-head-read" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head-read"/></marker><marker id="mcd-head-write" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head-write"/></marker></defs>
+  <text x="20" y="14" class="section">inputs</text>
+  <rect x="20" y="20" width="270" height="108" rx="6" class="box source"/>
+  <text x="36" y="44" class="kicker">intent</text>
+  <text x="36" y="66" class="title">progress.toml</text>
+  <text x="36" y="90" class="body">projects, phase, checks</text>
+  <text x="36" y="110" class="body">by you, mc add, /init-project</text>
+  <rect x="315" y="20" width="270" height="108" rx="6" class="box source"/>
+  <text x="331" y="44" class="kicker">activity</text>
+  <text x="331" y="66" class="title">~/.claude/projects/*.jsonl</text>
+  <text x="331" y="90" class="body">sessions, titles, edits, cwd</text>
+  <text x="331" y="110" class="body">by Claude Code, every turn</text>
+  <rect x="610" y="20" width="270" height="108" rx="6" class="box source"/>
+  <text x="626" y="44" class="kicker">commits</text>
+  <text x="626" y="66" class="title">git log</text>
+  <text x="626" y="90" class="body">subjects, dates, files</text>
+  <text x="626" y="110" class="body">one repo per project</text>
+  <rect x="20" y="190" width="860" height="72" rx="6" class="box core"/>
+  <text x="42" y="235" class="core-name">mc</text>
+  <text x="94" y="222" class="core-line">derives every view on open</text>
+  <text x="94" y="242" class="body">and keeps no copy of the activity it reads</text>
+  <text x="860" y="234" text-anchor="end" class="tag">Python · Textual · tomlkit</text>
+  <rect x="20" y="322" width="270" height="100" rx="6" class="box output"/>
+  <text x="36" y="352" class="title">roster · detail</text>
+  <text x="36" y="376" class="body">percentages from checks,</text>
+  <text x="36" y="396" class="body">live state, next check</text>
+  <rect x="315" y="322" width="270" height="100" rx="6" class="box output"/>
+  <text x="331" y="352" class="title">mc week · month</text>
+  <text x="331" y="376" class="body">commit subjects and</text>
+  <text x="331" y="396" class="body">session titles, per project</text>
+  <rect x="610" y="322" width="270" height="100" rx="6" class="box output"/>
+  <text x="626" y="352" class="title">tmux</text>
+  <text x="626" y="376" class="body">in: which panes run Claude</text>
+  <text x="626" y="396" class="body">out: cd … &amp;&amp; claude --resume</text>
+  <text x="20" y="316" class="section">outputs</text>
+  <line x1="110" y1="131" x2="110" y2="187" marker-end="url(#mcd-head-read)" class="arrow read"/>
+  <line x1="200" y1="187" x2="200" y2="131" marker-end="url(#mcd-head-write)" class="arrow write"/>
+  <text x="210" y="163.0" class="label write">status, ticks, add</text>
+  <line x1="405" y1="131" x2="405" y2="187" marker-end="url(#mcd-head-read)" class="arrow read"/>
+  <line x1="495" y1="187" x2="495" y2="131" marker-end="url(#mcd-head-write)" class="arrow write"/>
+  <text x="505" y="163.0" class="label write">fix · mv · retire --go</text>
+  <line x1="745" y1="131" x2="745" y2="187" marker-end="url(#mcd-head-read)" class="arrow read"/>
+  <line x1="155" y1="265" x2="155" y2="319" marker-end="url(#mcd-head-read)" class="arrow read"/>
+  <line x1="450" y1="265" x2="450" y2="319" marker-end="url(#mcd-head-read)" class="arrow read"/>
+  <line x1="700" y1="319" x2="700" y2="265" marker-end="url(#mcd-head-read)" class="arrow read"/>
+  <text x="690" y="296.0" text-anchor="end" class="label read">list-panes</text>
+  <line x1="790" y1="265" x2="790" y2="319" marker-end="url(#mcd-head-write)" class="arrow write"/>
+  <text x="800" y="296.0" class="label write">send-keys</text>
+  <line x1="20" y1="446" x2="56" y2="446" marker-end="url(#mcd-head-read)" class="arrow read"/>
+  <text x="66" y="450" class="legend">reads and renders</text>
+  <line x1="250" y1="446" x2="286" y2="446" marker-end="url(#mcd-head-write)" class="arrow write"/>
+  <text x="296" y="450" class="legend">writes: config edits, session moves, keystrokes</text>
+</svg>
