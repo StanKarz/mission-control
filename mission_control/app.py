@@ -11,7 +11,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Digits, Static
 
-from . import activity, checks, config
+from . import activity, checks, config, launcher
 from .render import (
     AMBER, BG, BLUE, CYAN, DIM, FAINT, FG, GREEN, MAGENTA, MUTED, PANEL, RED,
     STATUS,
@@ -94,6 +94,7 @@ class Roster(Screen):
             key=lambda p: (ORDER.get(p.status, 9), p.name.lower()),
         )
         self.index = min(self.index, max(len(self.rows) - 1, 0))
+        self.open_dirs = launcher.claude_dirs()
         lst = self.query_one("#list")
         lst.remove_children()
         # Floor the scale: with a real peak of 1, a single session would render
@@ -138,6 +139,8 @@ class Roster(Screen):
     def _repaint(self, scroll: bool = False) -> None:
         """Update row text in place, without touching the widget tree."""
         widgets = getattr(self, "row_widgets", [])
+        # One tmux call per repaint, shared by every row.
+        self.open_dirs = launcher.claude_dirs()
         for i, (p, w) in enumerate(zip(self.rows, widgets)):
             w.update(self._row(p, i == self.index))
             w.set_class(i == self.index, "sel")
@@ -192,7 +195,9 @@ class Roster(Screen):
         cnt = f"{ok}/{total}" if total else "—"
         # Live state outranks every other note: it is the only thing here that
         # is true *right now* rather than true since the last time you looked.
-        live = self.store.live_state(str(p.path), p.aliases)
+        live = self.store.live_state(
+            str(p.path), p.aliases,
+            is_open=launcher.runs_claude(p.path, getattr(self, "open_dirs", set())))
         note = ""
         if live.state == "needs-you":
             note = f"   [b {AMBER}]◆ needs you[/]"
@@ -450,8 +455,6 @@ def resume(screen, p, store, new_window: bool = False) -> bool:
     notification, because the failure modes here are environmental (no tmux, a
     single pane, a busy neighbour) rather than bugs.
     """
-    from . import launcher
-
     if not p.path.is_dir():
         screen.notify(f"{p.name}: path missing", severity="error")
         return False

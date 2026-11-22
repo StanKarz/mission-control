@@ -68,6 +68,8 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr("mission_control.reconcile.STORE", store)
     # isolate the slow-check result cache too, or tests read real results
     monkeypatch.setattr("mission_control.checks.CACHE", tmp_path / "checks.json")
+    # and from whatever tmux happens to be running on the machine
+    monkeypatch.setattr("mission_control.launcher.claude_dirs", lambda: set())
 
     import mission_control.config as config
     monkeypatch.setattr(config, "PATH", cfg)

@@ -138,6 +138,45 @@ def _neighbour_left() -> str | None:
     return _neighbour("left")
 
 
+def claude_dirs() -> set[str]:
+    """Where Claude is running right now, as lowercased absolute paths.
+
+    One ``list-panes -a`` covers every pane in every session, so this costs a
+    single subprocess however many projects are on the roster. It is the only
+    signal for "the session is still open": a transcript stops being written the
+    moment Claude finishes its turn, so on disk "waiting for you" and "closed an
+    hour ago" look identical.
+
+    Sessions started outside tmux are invisible here. Callers fall back to
+    transcript recency for those.
+    """
+    rc, out = _tmux("list-panes", "-a", "-F",
+                    "#{pane_current_command}\t#{pane_current_path}")
+    if rc != 0:
+        return set()
+    found = set()
+    for line in out.splitlines():
+        cmd, _, path = line.partition("\t")
+        if path and label(cmd) == "claude":
+            found.add(path.rstrip("/").lower())
+    return found
+
+
+def runs_claude(path: Path, dirs: set[str]) -> bool:
+    """Whether Claude is running in exactly this directory.
+
+    Exact rather than prefix: the session store is keyed on the directory Claude
+    was launched from, so a session in a subdirectory writes to a different slug
+    and would not be this project's transcript anyway. Lowercased because macOS
+    paths are case-insensitive (see sessions.py).
+    """
+    try:
+        key = str(path.expanduser().resolve()).rstrip("/").lower()
+    except OSError:
+        return False
+    return key in dirs
+
+
 def runs_roster(pane: str) -> bool:
     """Whether `mc` is already running in that pane.
 

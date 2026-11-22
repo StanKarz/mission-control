@@ -190,7 +190,8 @@ class Store:
         return [self.session(f) for f in files]
 
     # -- live state --------------------------------------------------------
-    def live_state(self, path: str, aliases=None, idle_after: int = 90) -> LiveState:
+    def live_state(self, path: str, aliases=None, idle_after: int = 90,
+                   is_open: bool = False) -> LiveState:
         """Is a session running here right now, and is it waiting on *you*?
 
         Read from the tail of the newest transcript rather than the whole file —
@@ -201,16 +202,25 @@ class Store:
         finished and is waiting for a human. Anything else recent means it is
         still mid-turn and you are free.
 
+        ``is_open`` says a Claude process is known to be running in this
+        directory (the caller asks tmux). The transcript cannot say that: Claude
+        writes nothing while it waits for you, so without it a finished session
+        is indistinguishable from a closed one once ``idle_after`` seconds pass,
+        and "needs you" would expire exactly when you are most likely to have
+        looked away. When nothing vouches for the process, recency is the only
+        evidence, so the cutoff still applies.
+
         Known limitation: a tool call awaiting a *permission prompt* is
         indistinguishable from one that is simply running slowly — both look
-        like a pending ``tool_use`` with no result yet. Reported as "working".
+        like a pending ``tool_use`` with no result yet. Reported as "working",
+        so a "working" count that keeps climbing usually means a prompt.
         """
         files = self.files_for(path, aliases)
         if not files:
             return LiveState("idle", None)
         f = max(files, key=lambda x: x.stat().st_mtime)
         age = datetime.now().timestamp() - f.stat().st_mtime
-        if age > idle_after:
+        if age > idle_after and not is_open:
             return LiveState("idle", None)
 
         last_assistant_end = False

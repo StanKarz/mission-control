@@ -696,3 +696,81 @@ def test_stacked_panes_are_not_side_neighbours(monkeypatch):
     monkeypatch.setattr(launcher, "_tmux", _fake_tmux(layout))
     monkeypatch.setattr(launcher, "runs_roster", lambda pane: False)
     assert launcher.plan_roster().action == "refuse"
+
+
+# ── live state: a finished session that is still open ────────────────────
+def _transcript(store, project, entries, age):
+    """Write a transcript for `project` whose last write was `age` seconds ago."""
+    import os
+    import time
+
+    from mission_control.sessions import slug
+    d = store / slug(project)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "abc.jsonl"
+    f.write_text("\n".join(json.dumps(e) for e in entries) + "\n")
+    t = time.time() - age
+    os.utime(f, (t, t))
+    return f
+
+
+FINISHED = [
+    {"type": "user", "timestamp": "2026-11-22T10:00:00Z",
+     "message": {"content": "do the thing"}},
+    {"type": "assistant", "timestamp": "2026-11-22T10:01:00Z",
+     "message": {"stop_reason": "end_turn", "content": []}},
+]
+
+
+def test_needs_you_outlasts_the_cutoff_while_claude_is_open(tmp_path, monkeypatch):
+    """Claude writes nothing while it waits, so recency alone let "needs you"
+    expire after 90 seconds, exactly when you had looked away."""
+    from mission_control import sessions
+    monkeypatch.setattr(sessions, "STORE", tmp_path / "store")
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    _transcript(tmp_path / "store", proj, FINISHED, age=600)
+    store = sessions.Store()
+    assert store.live_state(str(proj), is_open=True).state == "needs-you"
+
+
+def test_without_an_open_pane_recency_still_decides(tmp_path, monkeypatch):
+    """Outside tmux nothing vouches for the process, so an old transcript is a
+    closed session, not one waiting on you."""
+    from mission_control import sessions
+    monkeypatch.setattr(sessions, "STORE", tmp_path / "store")
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    _transcript(tmp_path / "store", proj, FINISHED, age=600)
+    store = sessions.Store()
+    assert store.live_state(str(proj), is_open=False).state == "idle"
+    _transcript(tmp_path / "store", proj, FINISHED, age=5)
+    assert store.live_state(str(proj), is_open=False).state == "needs-you"
+
+
+def test_claude_dirs_picks_out_panes_running_claude(monkeypatch):
+    """Claude Code titles its process with its version, so that is what tmux
+    reports; a shell in the same directory is not a session."""
+    from mission_control import launcher
+    listing = "\n".join([
+        "zsh\t/Users/x/projects/alpha",
+        "2.1.330\t/Users/x/projects/Beta",
+        "claude\t/Users/x/projects/gamma/",
+        "nvim\t/Users/x/projects/delta",
+    ])
+    monkeypatch.setattr(launcher, "_tmux", lambda *a, **k: (0, listing))
+    assert launcher.claude_dirs() == {"/users/x/projects/beta",
+                                      "/users/x/projects/gamma"}
+
+
+def test_runs_claude_matches_the_launch_directory_only(tmp_path):
+    """Sessions are keyed on the launch directory, so Claude running in a
+    subdirectory writes someone else's transcript."""
+    from mission_control import launcher
+    proj = tmp_path / "Proj"
+    (proj / "src").mkdir(parents=True)
+    root = str(proj.resolve()).lower()
+    assert launcher.runs_claude(proj, {root})
+    assert not launcher.runs_claude(proj, {root + "/src"})
+    assert not launcher.runs_claude(proj, set())
+
